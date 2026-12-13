@@ -144,7 +144,7 @@ test("serie que tiene un plugin: Reproducir abre su capítulo 1 con go.episode e
   const { seriesSource, labelPlugins } = await import("../src/cards.js");
   const entries = [{ repo: "xuper-plugin/kino-plugin-latino", id: "latino", name: "Latino", ok: true, value: [{ id: "bb-1", ref: "/serie/breaking-bad", title: "Breaking Bad", kind: "series", tmdb: 1396 }] }];
   const serie = { tmdb: 1396, kind: "series", title: "Breaking Bad", year: 2008 };
-  assert.deepEqual(seriesSource(serie, entries), { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", id: "bb-1", name: "Latino" });
+  assert.deepEqual(seriesSource(serie, entries), { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", id: "bb-1", kind: "series", name: "Latino" });
   assert.equal(seriesSource({ ...serie, kind: "movie" }, entries), null);
   assert.equal(seriesSource(serie, [{ ...entries[0], ok: false }]), null);
   assert.equal(seriesSource(serie, [{ ...entries[0], value: [{ ...entries[0].value[0], id: "no válido!" }] }]).id, undefined);
@@ -158,4 +158,23 @@ test("serie que tiene un plugin: Reproducir abre su capítulo 1 con go.episode e
   assert.equal(play.labelText, "Ep. 1");
   assert.deepEqual(play.onPressed.go.episode, { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", season: 1, episode: 1, id: "bb-1", title: "Breaking Bad" });
   assert.equal(ns.find((n) => n.key === "mv-go-1-1").labelText, "Ver");
+});
+
+test("película que tiene un plugin: Ver reproduce ahí mismo (go.play de su tarjeta oculta con origin); sin plugin, abre la página", async () => {
+  const { pluginSource, labelPlugins } = await import("../src/cards.js");
+  const entries = [{ repo: "xuper-plugin/kino-plugin-latino", id: "latino", name: "Latino", ok: true, value: [{ id: "mm-1", ref: "/pelicula/mad-max", title: "Mad Max: Fury Road", kind: "movie", tmdb: 76341 }] }];
+  const movie = { tmdb: 76341, kind: "movie", title: "Mad Max: Fury Road", year: 2015 };
+  assert.deepEqual(pluginSource(movie, entries), { origin: "xuper-plugin/kino-plugin-latino", ref: "/pelicula/mad-max", id: "mm-1", kind: "movie", name: "Latino" });
+  install({ plugins: { callAll: async () => entries } });
+  const card = await labelPlugins({ ...movie });
+  assert.equal(card.source.origin, "xuper-plugin/kino-plugin-latino");
+  assert.equal(card.play, undefined);
+  convStore.save("M", { messages: [{ role: "user", text: "q", at: 1 }, { role: "bot", text: "r", at: 2, cards: [card, { tmdb: 9, kind: "movie", title: "Otra" }] }], suggests: [] });
+  const ns = nodes(chatView({ convId: "M", model: "GPT-4o" }, {}));
+  const btn = ns.find((n) => n.key === "mv-go-1-0");
+  assert.deepEqual(btn.onPressed.go.play, { ref: "/pelicula/mad-max", kind: "movie", id: "mm-1", title: "Mad Max: Fury Road" });
+  const hidden = ns.find((n) => n.key === "mv-src-1-0");
+  assert.equal(hidden.hidden, true);
+  assert.deepEqual([hidden.item.ref, hidden.item.kind, hidden.item.id, hidden.item.origin], ["/pelicula/mad-max", "movie", "mm-1", "xuper-plugin/kino-plugin-latino"]);
+  assert.ok(ns.find((n) => n.key === "mv-go-1-1").onPressed.go.titleByIds); // no plugin: Kino's title page
 });

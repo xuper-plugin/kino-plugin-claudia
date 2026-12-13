@@ -102,6 +102,9 @@ const cardStrip = (m, i, loading) => {
   return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", padding: { y: 4 }, children: [{ type: "Row", key: `mv-row-${i}`, gap: 12, crossAxisAlignment: "start", children: kids }] };
 };
 
+// The id Kino keys a plugin's title by: the plugin's own, else one made from its ref (1 to 128 of A-Z a-z 0-9 . _ ~ -).
+const sourceId = (c) => c.source.id || ("t" + [...c.source.ref].reduce((h, ch) => (h * 31 + ch.codePointAt(0)) >>> 0, 7).toString(36));
+
 function movieCard(c, i, j) {
   const meta = [c.year, c.rating ? "★" + c.rating : null].filter(Boolean).join(" · ");
   const open = { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...(c.year ? { year: c.year } : {}) } } };
@@ -117,7 +120,13 @@ function movieCard(c, i, j) {
             // A series a plugin has: its first chapter plays in that plugin (Kino opens the series there when it has no S1E1).
             ? { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ep. 1", labelTextEn: "Ep. 1",
               onPressed: { go: { episode: { origin: c.play.origin, ref: c.play.ref, season: 1, episode: 1, ...(c.play.id ? { id: c.play.id } : {}), title: c.title.slice(0, 200) } } } }
-            : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
+            : c.source
+              // A movie a plugin has: its own card (hidden, with `origin`) lets go.play start it there at once.
+              ? { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch",
+                onPressed: { go: { play: { ref: c.source.ref, kind: c.source.kind, id: sourceId(c), title: c.title.slice(0, 200) } } } }
+              : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
+          ...(c.source ? [{ type: "titleCard", key: `mv-src-${i}-${j}`, hidden: true,
+            item: { id: sourceId(c), ref: c.source.ref, title: c.title.slice(0, 200), kind: c.source.kind, origin: c.source.origin, ...(c.poster ? { poster: c.poster } : {}) } }] : []),
         ] },
       ] },
     ] };

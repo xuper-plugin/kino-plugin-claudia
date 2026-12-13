@@ -65,18 +65,22 @@ export const within = (p, ms) => (typeof kino.sleep === "function" ? Promise.rac
 const EPISODE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
 
 /**
- * Where to play a series card: the first plugin whose catalog door has it, as Kino's go.episode wants it (that plugin's repo as
- * `origin`, its own series `ref` and `id`). null for a movie (go.episode plays only series chapters) or when no plugin has it.
+ * The first installed plugin whose catalog door has this card's title, as Kino needs it to play there: that plugin's repo as
+ * `origin`, its own `ref`, `id` and `kind`. null when no plugin has it.
  */
-export function seriesSource(card, entries) {
-  if (!card || card.kind !== "series") return null;
+export function pluginSource(card, entries) {
+  if (!card) return null;
   for (const e of entries || []) {
     if (!e || !e.ok || !Array.isArray(e.value) || !e.repo) continue;
     const it = e.value.find((x) => x && x.ref && ((x.tmdb && x.tmdb === card.tmdb) || norm(x.title) === norm(card.title)));
-    if (it) return { origin: String(e.repo), ref: String(it.ref).slice(0, 4096), ...(EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {}), name: String(e.name || e.repo) };
+    if (it) return { origin: String(e.repo), ref: String(it.ref).slice(0, 4096), ...(EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {}),
+      kind: it.kind === "series" || it.kind === "movie" ? it.kind : card.kind === "series" ? "series" : "movie", name: String(e.name || e.repo) };
   }
   return null;
 }
+
+/** A series card's source, for go.episode (its first chapter plays in that plugin); null for a movie. */
+export const seriesSource = (card, entries) => (card && card.kind === "series" ? pluginSource(card, entries) : null);
 
 /** Adds where to watch a card (the plugins whose catalog door has it, at most 2); never throws. */
 export async function labelPlugins(card) {
@@ -85,8 +89,10 @@ export async function labelPlugins(card) {
       const entries = await kino.plugins.callAll("xuper", "search", { q: card.title, type: card.kind, tmdb: card.tmdb });
       const plugins = matchPlugins(card, entries);
       if (plugins.length) card.plugins = plugins.slice(0, 2);
-      const play = seriesSource(card, entries);
-      if (play) card.play = play;
+      const src = pluginSource(card, entries);
+      // A series plays its first chapter there (go.episode); a movie plays at once there (go.play of its card with `origin`).
+      if (src && card.kind === "series") card.play = src;
+      else if (src) card.source = src;
     }
   } catch (e) { /* no labels */ }
   return card;

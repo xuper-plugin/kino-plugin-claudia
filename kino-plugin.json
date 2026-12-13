@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.11.1",
+  "version": "0.12.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -37,7 +37,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "ad937b0903282a7de4918995fb67bf671376afe713b14f96e9633b82f269ed710e452942bc8381e452525dfc25147d0d90522050bd4cecf588233fa780dcb806"
+    "value": "d0e0832a8b7e2dd1ffe8d6ab449f4814556179ab4b1c4eaca13fc1e9447f1147638bb9246f377203927e79de3898066ec72c1b3f8922cfa31988624ccc049c03"
   },
   "secrets": {
     "constKey": {

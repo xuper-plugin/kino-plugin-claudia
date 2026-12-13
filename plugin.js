@@ -399,12 +399,18 @@ var wait = async (ms) => {
 };
 var within = (p, ms) => typeof kino.sleep === "function" ? Promise.race([p, wait(ms).catch(() => p)]) : p;
 var EPISODE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
-function seriesSource(card2, entries) {
-  if (!card2 || card2.kind !== "series") return null;
+function pluginSource(card2, entries) {
+  if (!card2) return null;
   for (const e of entries || []) {
     if (!e || !e.ok || !Array.isArray(e.value) || !e.repo) continue;
     const it = e.value.find((x) => x && x.ref && (x.tmdb && x.tmdb === card2.tmdb || norm(x.title) === norm(card2.title)));
-    if (it) return { origin: String(e.repo), ref: String(it.ref).slice(0, 4096), ...EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {}, name: String(e.name || e.repo) };
+    if (it) return {
+      origin: String(e.repo),
+      ref: String(it.ref).slice(0, 4096),
+      ...EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {},
+      kind: it.kind === "series" || it.kind === "movie" ? it.kind : card2.kind === "series" ? "series" : "movie",
+      name: String(e.name || e.repo)
+    };
   }
   return null;
 }
@@ -414,8 +420,9 @@ async function labelPlugins(card2) {
       const entries = await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb });
       const plugins = matchPlugins(card2, entries);
       if (plugins.length) card2.plugins = plugins.slice(0, 2);
-      const play = seriesSource(card2, entries);
-      if (play) card2.play = play;
+      const src = pluginSource(card2, entries);
+      if (src && card2.kind === "series") card2.play = src;
+      else if (src) card2.source = src;
     }
   } catch (e) {
   }
@@ -788,6 +795,7 @@ var cardStrip = (m, i, loading) => {
   const kids = loading ? Array.from({ length: m.titles ? m.titles.length : 4 }, (_, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 })) : m.cards.map((c, j) => movieCard(c, i, j));
   return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", padding: { y: 4 }, children: [{ type: "Row", key: `mv-row-${i}`, gap: 12, crossAxisAlignment: "start", children: kids }] };
 };
+var sourceId = (c) => c.source.id || "t" + [...c.source.ref].reduce((h, ch) => h * 31 + ch.codePointAt(0) >>> 0, 7).toString(36);
 function movieCard(c, i, j) {
   const meta = [c.year, c.rating ? "\u2605" + c.rating : null].filter(Boolean).join(" \xB7 ");
   const open = { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...c.year ? { year: c.year } : {} } } };
@@ -807,7 +815,21 @@ function movieCard(c, i, j) {
           labelText: "Ep. 1",
           labelTextEn: "Ep. 1",
           onPressed: { go: { episode: { origin: c.play.origin, ref: c.play.ref, season: 1, episode: 1, ...c.play.id ? { id: c.play.id } : {}, title: c.title.slice(0, 200) } } }
-        } : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open }
+        } : c.source ? {
+          type: "Button",
+          key: `mv-go-${i}-${j}`,
+          variant: "primary",
+          icon: "play",
+          labelText: "Ver",
+          labelTextEn: "Watch",
+          onPressed: { go: { play: { ref: c.source.ref, kind: c.source.kind, id: sourceId(c), title: c.title.slice(0, 200) } } }
+        } : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
+        ...c.source ? [{
+          type: "titleCard",
+          key: `mv-src-${i}-${j}`,
+          hidden: true,
+          item: { id: sourceId(c), ref: c.source.ref, title: c.title.slice(0, 200), kind: c.source.kind, origin: c.source.origin, ...c.poster ? { poster: c.poster } : {} }
+        }] : []
       ] }
     ] }
   ] };
