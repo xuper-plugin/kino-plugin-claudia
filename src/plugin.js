@@ -3,7 +3,7 @@ import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
 import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards, runTools, streamDone } from "./chat.js";
 import { homeView, historyView } from "./home.js";
 import { listConvs, newId, clearConvs } from "./convs.js";
-import { settingsView, setFlag } from "./settings.js";
+import { settingsView, setFlag, setEngine } from "./settings.js";
 import { assistantView, catView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
 import { isImmersive, tabBar, TABS } from "./ui.js";
@@ -42,6 +42,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "setStream": case "setCards": setFlag(name === "setStream" ? "stream" : "cards", v === true || v === "true"); return { state: init(state) };
     case "homeYes": kino.storage.set("homeAsked", "1"); return ctx.device === "tv" ? { state: init(state) } : { state: init(state), go: { addShortcut: true } };
     case "homeNo": kino.storage.set("homeAsked", "1"); return { state: init(state) };
+    case "setEngine": setEngine(String(v)); return { state: init(state) };
     case "delAll": init(state); clearConvs(); fresh(state); state.inputs = { ...state.inputs, msg: "", homeMsg: "" }; return { state };
     case "back": return { state, route: { pop: true } };
     case "history": return { state: init(state), route: { push: "history" } };
@@ -93,7 +94,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     default: return null;
   }
 }
-export { proto_ai_ask, proto_ai_askJson, proto_ai_models, proto_ai_discover, proto_ai_recommend } from "./door.js";
+export { proto_ai_ask, proto_ai_askJson, proto_ai_models, proto_ai_discover, proto_ai_recommend, proto_ai_agent } from "./door.js";
 
 // A link pasted in the chat (go.play url:<link>): its page goes to the installed resolver as `embed`.
 export async function resolve(ref) { return linkStream(ref); }

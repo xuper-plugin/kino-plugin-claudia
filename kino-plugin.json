@@ -15,7 +15,8 @@
     "identity",
     "storageLarge",
     "home",
-    "resolve"
+    "resolve",
+    "ai"
   ],
   "hosts": [
     "chatapi.begamob.com"
@@ -75,7 +76,8 @@
             "maxTokens": "number?",
             "language": "string?",
             "plain": "boolean?",
-            "json": "boolean?"
+            "json": "boolean?",
+            "engine": "string?"
           },
           "out": {
             "text": "string",
@@ -93,7 +95,8 @@
             "maxTokens": "number?",
             "language": "string?",
             "plain": "boolean?",
-            "schema": "string?"
+            "schema": "string?",
+            "engine": "string?"
           },
           "out": {
             "json": "string",
@@ -103,7 +106,8 @@
         "discover": {
           "in": {
             "query": "string",
-            "count": "number?"
+            "count": "number?",
+            "engine": "string?"
           },
           "out": {
             "items": "Title[]",
@@ -115,10 +119,27 @@
             "watched": "Seen[]?",
             "query": "string?",
             "kind": "string?",
-            "count": "number?"
+            "count": "number?",
+            "engine": "string?"
           },
           "out": {
             "items": "Title[]"
+          }
+        },
+        "agent": {
+          "in": {
+            "prompt": "string?",
+            "messages": "Msg[]?",
+            "system": "string?",
+            "tools": "Tool[]?",
+            "builtin": "string[]?",
+            "toolChoice": "string?"
+          },
+          "out": {
+            "text": "string",
+            "toolCalls": "ToolCall[]",
+            "model": "string",
+            "cards": "Title[]"
           }
         }
       },
@@ -133,7 +154,8 @@
           "default": "boolean",
           "stream": "boolean",
           "speed": "string",
-          "note": "string"
+          "note": "string",
+          "engine": "string"
         },
         "Seen": {
           "title": "string",
@@ -149,6 +171,22 @@
           "rating": "number?",
           "overview": "string?",
           "reason": "string?"
+        },
+        "Msg": {
+          "role": "string",
+          "content": "string",
+          "toolCallId": "string?",
+          "toolCalls": "ToolCall[]?"
+        },
+        "Tool": {
+          "name": "string",
+          "description": "string?",
+          "parameters": "string"
+        },
+        "ToolCall": {
+          "id": "string",
+          "name": "string",
+          "arguments": "string"
         }
       }
     }

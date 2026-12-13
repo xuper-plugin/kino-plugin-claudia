@@ -5,8 +5,9 @@ import { isEs } from "./strings.js";
 import { LOGO, isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js";
 import { convStore } from "./convs.js";
 import { parseTitles, resolveCards } from "./cards.js";
-import { streamOn, cardsOn } from "./settings.js";
+import { streamOn, cardsOn, engineOf } from "./settings.js";
 import { pastedLink, linkCard } from "./link.js";
+import { kiloAllowed, kiloAsk } from "./kilo.js";
 import { planTool, toolCards } from "./tools.js";
 
 export { convStore };
@@ -272,7 +273,7 @@ export async function startTurn(state, text, push, ctx = {}) {
 }
 
 // Real streaming only with Kino's "stream" cap and a model whose chatStream works (Gemini and DeepSeek fail there).
-const canStream = (state, ctx) => streamOn() && Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
+const canStream = (state, ctx) => streamOn() && engineOf() !== "kilo" && Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
 const system = () => (isEs() ? SYSTEM_ES : SYSTEM_EN);
 
 // The history sent with a prompt: no error bubbles, no 20+ tail, and without the prompt itself (the request appends it).
@@ -338,9 +339,24 @@ export async function runTurn(state, text = state.pending && state.pending.text)
     const d = convStore.load(cid);
     d.messages = d.messages.filter((m) => !(m.error && m.retry === text)); // a retry replaces its old error bubble
     const { jwtSecret } = await getSecret();
-    saveReply(state, cid, d, await chat(jwtSecret, text, MODELS[state.model], historyFor(cid, text), { system: system() }), true);
+    saveReply(state, cid, d, await answer(jwtSecret, text, cid, state), true);
   } catch (e) { fail(state, text, e, cid); }
   return { state };
+}
+
+// One reply: begamob (the main engine) writes it; Kilo backs it up when begamob fails, and writes it first with "Solo Kilo".
+async function answer(jwtSecret, text, cid, state) {
+  const engine = engineOf();
+  const hist = historyFor(cid, text);
+  const viaKilo = async () => {
+    if (!kiloAllowed(engine)) return null;
+    const messages = [...hist.slice(-10).map((h) => ({ role: h.role === "user" ? "user" : "assistant", content: String(h.text || "").slice(0, 2000) })), { role: "user", content: String(text).slice(0, 4000) }];
+    const r = await kiloAsk({ system: system(), messages, maxChars: 4000 }, 15000);
+    return r && r.text ? r.text : null;
+  };
+  if (engine === "kilo") { const t = await viaKilo(); if (t) return t; }
+  try { return await chat(jwtSecret, text, MODELS[state.model], hist, { system: system() }); }
+  catch (e) { const t = engine === "kilo" ? null : await viaKilo(); if (t) return t; throw e; }
 }
 
 // The "suggest" tic: never throws, always clears needSuggest (3 failed tics switch the timer off).
@@ -380,7 +396,7 @@ export async function runTools(state) {
   let cards = [];
   try {
     const { jwtSecret } = await getSecret();
-    cards = await toolCards(await planTool(jwtSecret, job.text, historyFor(job.convId, job.text)));
+    cards = await toolCards(await planTool(jwtSecret, job.text, historyFor(job.convId, job.text), engineOf()));
   } catch (e) { cards = []; }
   if (!cards.length) return { state };
   const d = convStore.load(job.convId);

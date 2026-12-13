@@ -7,6 +7,10 @@ const twin = (es, en) => ({ text: es, textEn: en });
 // Both default on; only "off" is stored.
 export const streamOn = () => kino.storage.get("set:stream") !== "off";
 export const cardsOn = () => kino.storage.get("set:cards") !== "off";
+// The auxiliary engine: "auto" (Kilo decides fast, begamob writes, each backs the other up), "begamob" (never Kilo), "kilo".
+export const ENGINES = ["auto", "begamob", "kilo"];
+export const engineOf = () => { const e = kino.storage.get("set:engine"); return ENGINES.includes(e) ? e : "auto"; };
+export const setEngine = (e) => (e === "auto" || !ENGINES.includes(e) ? kino.storage.remove("set:engine") : kino.storage.set("set:engine", e));
 export const setFlag = (name, on) => (on ? kino.storage.remove("set:" + name) : kino.storage.set("set:" + name, "off"));
 
 const group = (key, es, en, children) => ({ type: "Card", key, variant: "filled", radius: "large", padding: 16, fill: true, children: [
@@ -26,6 +30,14 @@ export function settingsView(state, ctx = {}) {
       { type: "Switch", key: "setCards", value: cardsOn(), labelText: "Tarjetas de películas", labelTextEn: "Movie cards",
         hintText: "Muestra póster, año y nota de lo que recomienda.", hintTextEn: "Shows poster, year and rating of what it recommends.", onChanged: { event: "setCards" } },
     ]),
+    ...(kino.ai && kino.ai.tools === true ? [group("set-engine", "Motor auxiliar", "Helper engine", [
+      { type: "Text", key: "set-engine-t", color: "muted", ...twin("Kilo son modelos gratis de Kino: deciden rápido qué buscar. ClaudIA escribe las respuestas.", "Kilo are Kino's free models: they quickly decide what to look up. ClaudIA writes the replies.") },
+      { type: "RadioGroup", key: "setEngine", value: engineOf(), onChanged: { event: "setEngine" }, options: [
+        { value: "auto", label: "Automático (recomendado)", labelEn: "Automatic (recommended)" },
+        { value: "begamob", label: "Solo ClaudIA, sin Kilo", labelEn: "ClaudIA only, no Kilo" },
+        { value: "kilo", label: "Solo Kilo", labelEn: "Kilo only" },
+      ] },
+    ])] : []),
     group("set-data", "Datos", "Data", [
       { type: "Button", variant: "secondary", key: "set-del", icon: "delete", labelText: "Borrar todas las conversaciones", labelTextEn: "Delete all conversations", onPressed: { ui: [{ open: "set-del-dlg" }] } },
       { type: "AlertDialog", key: "set-del-dlg", title: "¿Borrar todas las conversaciones?", titleEn: "Delete all conversations?",

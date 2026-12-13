@@ -3,7 +3,8 @@
 // Kino cuts every call between plugins at 10 s, so the searches here use the fast model and skip the plugin labels.
 import { chat, MODELS, MODEL_LABELS } from "./api.js";
 import { getCachedSecret } from "./vault.js";
-import { planTool, toolCards, parseTool } from "./tools.js";
+import { planTool, toolCards, parseTool, TMDB_TOOLS, toolFromCall } from "./tools.js";
+import { kiloReady, kiloAsk } from "./kilo.js";
 import { cardFrom, within } from "./cards.js";
 import { isEs } from "./strings.js";
 
@@ -12,21 +13,29 @@ const bad = (msg) => fail("bad_input", msg);
 const FAST = "GPT-4o mini";
 
 // What each model is good for (the door's `models` call). `stream`: live replies in ClaudIA's own chat.
+const KILO = "Kilo";
+const ENGINES = ["auto", "begamob", "kilo"];
 const MODEL_INFO = {
   "Gemini 2.0": { stream: false, speed: "rápido", note: "Bueno para conversar y resumir." },
   "GPT-4o": { stream: true, speed: "medio", note: "El más capaz: sigue mejor las instrucciones y los formatos." },
   "GPT-4o mini": { stream: true, speed: "rápido", note: "Liviano: respuestas cortas, clasificar, extraer datos." },
   "DeepSeek AI": { stream: false, speed: "lento", note: "Razona bien, pero puede pasarse de los 10 s de una llamada entre plugins." },
 };
+const KILO_INFO = { name: KILO, id: "kilo", default: false, stream: false, speed: "rápido", engine: "kilo", note: "Modelos gratis de Kino con herramientas (auxiliar): la llamada agent y el respaldo automático. Solo en un Kino con kino.ai.tools." };
 
 export function proto_ai_models() {
-  return { models: MODEL_LABELS.map((name, i) => ({ name, id: MODELS[name], default: i === 0, ...MODEL_INFO[name] })), default: MODEL_LABELS[0] };
+  const own = MODEL_LABELS.map((name, i) => ({ name, id: MODELS[name], default: i === 0, engine: "begamob", ...MODEL_INFO[name] }));
+  return { models: kiloReady() ? [...own, KILO_INFO] : own, default: MODEL_LABELS[0] };
 }
 
 const modelOf = (m) => {
   const label = m === undefined || m === null ? MODEL_LABELS[0] : m;
-  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", ") + " (o pide la llamada models)");
+  if (!MODEL_LABELS.includes(label) && label !== KILO) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", ") + ", " + KILO + " (o pide la llamada models)");
   return label;
+};
+const engineOf = (e, label) => {
+  if (e != null && !ENGINES.includes(e)) throw bad("engine es auto, begamob o kilo");
+  return label === KILO ? "kilo" : e || "auto";
 };
 const inRange = (v, min, max) => v === undefined || v === null || (typeof v === "number" && v >= min && v <= max);
 const history = (h) => (h || []).slice(-20).map((x) => ({ role: x.role, text: x.text }));
@@ -45,17 +54,28 @@ function options(arg) {
 }
 
 const secret = async () => (await getCachedSecret()).jwtSecret; // its own error says "Abre ClaudIA una vez"
-async function call(prompt, label, hist, opts) {
+
+// Kilo for the door: one ask within the call's 10 s (8 s here), or null.
+async function viaKilo(prompt, hist, opts) {
+  const messages = [...hist.map((h) => ({ role: h.role === "user" ? "user" : "assistant", content: String(h.text || "").slice(0, 2000) })), { role: "user", content: String(prompt).slice(0, 8000) }];
+  const r = await kiloAsk({ ...(opts.system ? { system: opts.system.slice(0, 2000) } : {}), messages, ...(opts.json ? { json: true } : {}), maxChars: Math.min(4096, (opts.maxTokens || 1000) * 4) }, 8000);
+  return r && r.text ? { text: r.text, model: KILO } : null;
+}
+
+/** One answer by `engine`: begamob (Kilo backs it up on "auto"), or Kilo first on "kilo" (begamob backs it up). */
+async function call(prompt, label, hist, opts, engine = "auto") {
+  if (engine === "kilo") { const k = await viaKilo(prompt, hist, opts); if (k) return k; if (label === KILO) throw fail("unavailable", "Kilo no respondió a tiempo."); }
   const key = await secret();
-  try { return await chat(key, prompt, MODELS[label], hist, opts); } catch (e) { throw fail("unavailable", "ClaudIA no pudo responder ahora."); }
+  const model = label === KILO ? MODEL_LABELS[0] : label;
+  try { return { text: await chat(key, prompt, MODELS[model], hist, opts), model }; }
+  catch (e) { const k = engine === "auto" ? await viaKilo(prompt, hist, opts) : null; if (k) return k; throw fail("unavailable", "ClaudIA no pudo responder ahora."); }
 }
 
 /** `ask`: one answer, with the model and the options the consumer picked. */
 export async function proto_ai_ask(arg) {
   const label = modelOf(arg.model);
   const opts = options(arg);
-  const text = await call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true });
-  return { text, model: label };
+  return call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true }, engineOf(arg.engine, label));
 }
 
 const jsonText = (t) => { const s = String(t).trim().replace(/^```(?:json)?\s*|\s*```$/g, ""); JSON.parse(s); return s; };
@@ -67,8 +87,8 @@ export async function proto_ai_askJson(arg) {
   const shape = arg.schema ? `Responde SOLO con un objeto JSON válido con esta forma: ${arg.schema}` : "Responde SOLO con un objeto JSON válido.";
   const sys = [opts.system, shape].filter(Boolean).join("\n");
   for (let i = 0; i < 2; i++) {
-    const text = await call(arg.prompt, label, history(arg.history), { ...opts, system: sys, json: true });
-    try { return { json: jsonText(text), model: label }; } catch (e) { /* once more */ }
+    const r = await call(arg.prompt, label, history(arg.history), { ...opts, system: sys, json: true }, engineOf(arg.engine, label));
+    try { return { json: jsonText(r.text), model: r.model }; } catch (e) { /* once more */ }
   }
   throw fail("unavailable", "El modelo no devolvió un JSON válido.");
 }
@@ -85,7 +105,7 @@ export async function proto_ai_discover(arg) {
   const n = count(arg.count, 8);
   const query = String(arg.query || "").trim();
   if (!query) throw bad("query no puede estar vacío");
-  const tool = (await planTool(await secret(), query)) || parseTool(`[[TMDB_BUSCAR: ${query.slice(0, 100)}]]`);
+  const tool = (await planTool(await secret(), query, [], engineOf(arg.engine))) || parseTool(`[[TMDB_BUSCAR: ${query.slice(0, 100)}]]`);
   const items = (await toolCards(tool, { labels: false })).slice(0, n).map((c) => title(c));
   return { items, search: tool.tool };
 }
@@ -98,7 +118,7 @@ export async function proto_ai_recommend(arg) {
   const kind = arg.kind === "series" ? "series" : arg.kind === "movie" ? "películas" : "películas o series";
   const prompt = `${seen ? `La persona vio: ${seen}.` : ""} ${arg.query ? `Pide: ${arg.query}.` : ""} Recomienda ${n} ${kind} que no estén en esa lista.`;
   const schema = '{"items":[{"title":"título conocido","year":2020,"kind":"movie o series","reason":"por qué, en una frase corta"}]}';
-  const { json } = await proto_ai_askJson({ prompt, schema, system: isEs() ? "Eres experta en cine y series. Las razones van en español." : "You are a movie and series expert. Reasons in English." });
+  const { json } = await proto_ai_askJson({ prompt, schema, ...(arg.engine ? { engine: arg.engine } : {}), system: isEs() ? "Eres experta en cine y series. Las razones van en español." : "You are a movie and series expert. Reasons in English." });
   const picks = ((JSON.parse(json) || {}).items || []).slice(0, n);
   const language = isEs() ? "es-ES" : "en-US";
   const one = async (p) => {
@@ -111,4 +131,51 @@ export async function proto_ai_recommend(arg) {
   const found = await Promise.all(picks.map((p) => within(one(p), 4000)));
   const ids = new Set();
   return { items: found.filter((c) => c && !ids.has(c.tmdb) && ids.add(c.tmdb)) };
+}
+
+const TMDB_NAMES = new Set(TMDB_TOOLS.map((t) => t.name));
+const ROLES = ["user", "assistant", "tool"];
+
+/**
+ * `agent`: tool calling as a service, on Kilo. The consumer passes its own `tools` (parameters as JSON Schema text) and/or
+ * `builtin: ["tmdb"]` (ClaudIA's TMDB searches, which ClaudIA runs itself, up to 3 rounds). Answers the model's text and the
+ * consumer's tool calls to run (send their results back in `messages` with role "tool"), plus the TMDB `cards` found.
+ */
+export async function proto_ai_agent(arg) {
+  if (!kiloReady()) throw fail("unavailable", "agent necesita Kilo (kino.ai con herramientas) en este Kino, y que no esté en pausa.");
+  const own = (arg.tools || []).slice(0, 12).map((t) => {
+    let p = null;
+    try { p = JSON.parse(t.parameters); } catch (e) { p = null; }
+    if (!p || typeof p !== "object" || Array.isArray(p)) throw bad(`parameters de ${t.name} debe ser un JSON Schema (objeto) en texto`);
+    return { name: t.name, ...(t.description ? { description: t.description } : {}), parameters: p };
+  });
+  const useTmdb = (arg.builtin || []).includes("tmdb");
+  const tools = [...own, ...(useTmdb ? TMDB_TOOLS.filter((t) => !own.some((o) => o.name === t.name)) : [])];
+  if (!tools.length) throw bad('pasa tools o builtin: ["tmdb"]');
+  const given = arg.messages || [];
+  if (!given.length && !arg.prompt) throw bad("pasa prompt o messages");
+  if (given.some((m) => !ROLES.includes(m.role))) throw bad("role es user, assistant o tool");
+  let messages = given.length ? given.slice(-40).map((m) => ({ role: m.role, content: m.content, ...(m.toolCallId ? { toolCallId: m.toolCallId } : {}), ...(m.toolCalls ? { toolCalls: m.toolCalls } : {}) }))
+    : [{ role: "user", content: String(arg.prompt).slice(0, 8000) }];
+  const deadline = Date.now() + 8000;
+  let cards = [];
+  let model = KILO;
+  for (let round = 0; round < 3; round++) {
+    const left = deadline - Date.now();
+    if (left < 1000) break;
+    const r = await kiloAsk({ ...(arg.system ? { system: arg.system.slice(0, 2000) } : {}), messages, tools, toolChoice: arg.toolChoice === "none" || arg.toolChoice === "required" ? arg.toolChoice : "auto", maxChars: 4000 }, left);
+    if (!r) throw fail("unavailable", "Kilo no respondió a tiempo.");
+    model = r.model || KILO;
+    const calls = r.toolCalls || [];
+    const mine = useTmdb ? calls.filter((c) => TMDB_NAMES.has(c.name) && !own.some((o) => o.name === c.name)) : [];
+    const theirs = calls.filter((c) => !mine.includes(c));
+    if (theirs.length || !mine.length) return { text: r.text || "", toolCalls: theirs, model, cards };
+    messages = [...messages, { role: "assistant", content: r.text || "", toolCalls: mine }];
+    for (const c of mine) {
+      const found = (await toolCards(toolFromCall(c), { labels: false })).map((x) => title(x));
+      cards = cards.concat(found.filter((f) => !cards.some((k) => k.tmdb === f.tmdb)));
+      messages.push({ role: "tool", toolCallId: c.id, content: JSON.stringify(found.map((f) => ({ tmdb: f.tmdb, kind: f.kind, title: f.title, year: f.year, rating: f.rating }))).slice(0, 6000) });
+    }
+  }
+  return { text: "", toolCalls: [], model, cards };
 }

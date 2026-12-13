@@ -3,6 +3,7 @@
 import { chat } from "./api.js";
 import { isEs } from "./strings.js";
 import { toCard, screenable, cardFrom, labelled, within } from "./cards.js";
+import { kiloAllowed, kiloAsk } from "./kilo.js";
 
 export const MAX_TOOL_CARDS = 8;
 const PLANNER_MODEL = "gpt-4o-mini"; // fast and follows the tag format; the reply keeps the person's model
@@ -41,8 +42,47 @@ export function parseTool(text) {
   return null;
 }
 
-/** Asks the planner which search fits the last message; null when none (or the call fails). */
-export async function planTool(secret, text, history = []) {
+// The same three searches as real tools, for Kilo (Kino's kino.ai with tool calls).
+export const TMDB_TOOLS = [
+  { name: "buscar_tmdb", description: "Busca películas o series concretas por su título (las que se nombran o de las que se habla).",
+    parameters: { type: "object", properties: { titulos: { type: "array", items: { type: "string" }, maxItems: 6 } }, required: ["titulos"] } },
+  { name: "descubrir", description: "Recomendaciones por género, año o calidad.",
+    parameters: { type: "object", properties: { tipo: { type: "string", enum: ["pelicula", "serie"] }, genero: { type: "string" }, anio: { type: "integer" }, orden: { type: "string", enum: ["popular", "mejor"] } } } },
+  { name: "tendencias", description: "Lo que está de moda, los estrenos o lo más visto ahora.",
+    parameters: { type: "object", properties: { tipo: { type: "string", enum: ["pelicula", "serie", "todo"] }, periodo: { type: "string", enum: ["dia", "semana"] } } } },
+];
+const KILO_SYSTEM_ES = "Eres el buscador de ClaudIA dentro de la app Kino. Si hace falta mostrar fichas de películas o series para responder el último mensaje, llama a UNA herramienta; si no, responde solo «ninguna».";
+const KILO_SYSTEM_EN = "You are ClaudIA's search step inside the Kino app. If showing movie or series cards helps answer the last message, call ONE tool; otherwise reply only \"none\".";
+
+/** A tool call of Kilo (untrusted JSON) as the same search parseTool gives, or null. */
+export function toolFromCall(call) {
+  if (!call || typeof call.name !== "string") return null;
+  let a = {};
+  try { a = JSON.parse(call.arguments || "{}") || {}; } catch (e) { return null; }
+  const str = (v) => (typeof v === "string" ? v : "");
+  if (call.name === "buscar_tmdb") {
+    const queries = (Array.isArray(a.titulos) ? a.titulos : [a.titulos]).filter((q) => typeof q === "string" && q.trim()).map((q) => q.trim().slice(0, 100)).slice(0, 6);
+    return queries.length ? { tool: "buscar", queries } : null;
+  }
+  if (call.name === "descubrir") {
+    const year = Number.isInteger(a.anio) && a.anio >= 1870 && a.anio <= 2100 ? a.anio : 0;
+    return { tool: "descubrir", kind: kindOf(norm(str(a.tipo))), genre: norm(str(a.genero)), ...(year ? { year } : {}), order: norm(str(a.orden)) === "mejor" ? "best" : "popular" };
+  }
+  if (call.name === "tendencias") return { tool: "tendencias", kind: kindOf(norm(str(a.tipo)), true), period: norm(str(a.periodo)) === "dia" ? "day" : "week" };
+  return null;
+}
+
+/**
+ * Which search fits the last message. Kilo first (auxiliary, fast, real tool calls; `engine` "begamob" skips it); when Kilo is not
+ * ready, too slow or failing, begamob's text tags. null when no search is needed (or every way failed).
+ */
+export async function planTool(secret, text, history = [], engine = "auto") {
+  if (kiloAllowed(engine)) {
+    const messages = [...history.slice(-6).map((h) => ({ role: h.role === "user" ? "user" : "assistant", content: String(h.text || "").slice(0, 2000) })), { role: "user", content: String(text).slice(0, 2000) }];
+    const r = await kiloAsk({ system: isEs() ? KILO_SYSTEM_ES : KILO_SYSTEM_EN, messages, tools: TMDB_TOOLS, toolChoice: "auto", maxChars: 200 });
+    if (r) return r.toolCalls && r.toolCalls.length ? toolFromCall(r.toolCalls[0]) : null;
+    if (engine === "kilo") return null;
+  }
   try { return parseTool(await chat(secret, text, PLANNER_MODEL, history.slice(-6), { system: isEs() ? PLANNER_ES : PLANNER_EN, temperature: 0 })); } catch (e) { return null; }
 }
 
