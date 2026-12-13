@@ -131,9 +131,9 @@ test("ciclo completo con mezcla de Kino: send → reply → reveal → cards →
   await apply("send", { value: "hola" });
   const seen = [];
   for (let i = 0; i < 12 && everyOf(state); i++) { seen.push(everyOf(state).event); await apply(everyOf(state).event); }
-  assert.deepEqual(seen, ["reply", "cards", "suggest"]);
+  assert.deepEqual(seen, ["reply", "tools", "cards", "suggest"]);
   assert.equal(everyOf(state), undefined);
-  assert.equal(chats, 1);
+  assert.equal(chats, 2); // the reply and the search planner
   const bot = convStore.load("K").messages.filter((m) => m.role === "bot");
   assert.equal(bot.length, 1);
   assert.equal(bot[0].text, "Mira estas.");

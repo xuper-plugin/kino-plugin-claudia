@@ -169,7 +169,7 @@ test("ciclo completo con la mezcla de estado de Kino: send → reply → reveal 
   assert.deepEqual(everyOf(state), { ms: 1000, event: "reply" });
   for (let i = 0; i < 12 && everyOf(state); i++) await apply(everyOf(state).event);
   assert.equal(everyOf(state), undefined);
-  assert.equal(chats, 1);
+  assert.equal(chats, 2); // the reply and the search planner
   assert.deepEqual(convStore.load("K").messages.map((m) => m.role), ["user", "bot"]);
   assert.deepEqual(convStore.load("K").suggests, ["s"]);
   // y un error también termina

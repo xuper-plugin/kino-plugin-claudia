@@ -28,3 +28,18 @@ test("Borrar todas las conversaciones deja el índice y cada conversación vací
   assert.equal(listConvs().length, 0);
   assert.ok(![...m.keys()].some((k) => k.startsWith("conv:")));
 });
+
+test("invitación a la pantalla de inicio: solo en teléfono y una vez; Agregar pide el atajo a Kino", async () => {
+  install();
+  const { askHome } = await import("../src/home.js");
+  const { screenEvent } = await import("../src/plugin.js");
+  assert.ok(askHome({}) && !askHome({ device: "tv" }));
+  const out = await screenEvent({ name: "homeYes", state: {} });
+  assert.deepEqual(out.go, { addShortcut: true });
+  assert.ok(!askHome({}));
+  install();
+  await screenEvent({ name: "homeNo", state: {} });
+  assert.ok(!askHome({}));
+  install();
+  assert.equal((await screenEvent({ name: "homeYes", state: {}, device: "tv" })).go, undefined);
+});

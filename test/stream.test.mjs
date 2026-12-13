@@ -36,7 +36,7 @@ const driver = async (state, ctx = {}) => {
   return h;
 };
 
-test("send con caps stream y GPT responde con stream hacia chatStream y burbuja live sin every", async () => {
+test("send con caps stream y GPT responde con stream hacia chatStream, burbuja live y el tic tools en paralelo", async () => {
   install();
   const h = await driver({ convId: "S1", model: "GPT-4o", tab: "chat" }, { caps: CAPS });
   const out = await h.apply("send", { value: "hola" });
@@ -49,7 +49,7 @@ test("send con caps stream y GPT responde con stream hacia chatStream y burbuja 
   assert.equal(body.model, "gpt-4o");
   assert.equal(body.messages.at(-1).content[0].text, "hola");
   assert.match(out.stream.request.headers.authorization, /^Bearer /);
-  assert.equal(everyOf(h.state), undefined);
+  assert.deepEqual(everyOf(h.state), { ms: 1000, event: "tools" }); // the TMDB search runs while Kino streams
   const ns = nodes(chatView(h.state, { caps: CAPS }));
   assert.ok(ns.some((n) => n.type === "Text" && n.key === "live"));
   assert.equal(ns.find((n) => n.key === "typing").hidden, true);

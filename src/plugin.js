@@ -1,6 +1,6 @@
 import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
-import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards, streamDone } from "./chat.js";
+import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards, runTools, streamDone } from "./chat.js";
 import { homeView, historyView } from "./home.js";
 import { listConvs, newId, clearConvs } from "./convs.js";
 import { settingsView, setFlag } from "./settings.js";
@@ -39,6 +39,8 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "pwCafecito": return { go: { url: CAFECITO } };
     case "tab": state.tab = TABS.some((t) => t.key === v) ? v : "chat"; return { state: init(state) };
     case "setStream": case "setCards": setFlag(name === "setStream" ? "stream" : "cards", v === true || v === "true"); return { state: init(state) };
+    case "homeYes": kino.storage.set("homeAsked", "1"); return ctx.device === "tv" ? { state: init(state) } : { state: init(state), go: { addShortcut: true } };
+    case "homeNo": kino.storage.set("homeAsked", "1"); return { state: init(state) };
     case "delAll": init(state); clearConvs(); fresh(state); state.inputs = { ...state.inputs, msg: "", homeMsg: "" }; return { state };
     case "back": return { state, route: { pop: true } };
     case "history": return { state: init(state), route: { push: "history" } };
@@ -51,6 +53,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "reply": try { return await runTurn(state); } catch (e) { state.pending = null; return { state }; }
     case "reveal": return revealStep(state);
     case "cards": try { return await runCards(state); } catch (e) { state.needCards = null; return { state }; }
+    case "tools": try { return await runTools(state); } catch (e) { state.needTools = null; return { state }; }
     case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
     case "regen": init(state); return regen(state, ctx);
     case "streamDone": return streamDone(state, arg ?? value);

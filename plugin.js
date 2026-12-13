@@ -366,20 +366,23 @@ function parseTitles(reply) {
   return { text, titles };
 }
 var yearOf = (r) => +String(r.release_date || r.first_air_date || "").slice(0, 4) || 0;
-function cardFrom(answer, t) {
-  const ok = (answer && answer.results || []).filter((r2) => (r2.media_type === "movie" || r2.media_type === "tv") && !r2.adult && r2.id > 0 && (!t.kind || r2.media_type === t.kind));
-  const r = t.year && ok.find((x) => Math.abs(yearOf(x) - t.year) <= 1) || ok[0];
-  if (!r) return null;
+function toCard(r, kind = r.media_type, q = "") {
   const rating = Math.round((r.vote_average || 0) * 10) / 10;
   return {
     tmdb: r.id,
-    kind: r.media_type === "tv" ? "series" : "movie",
-    title: String(r.title || r.name || t.q).slice(0, 120),
+    kind: kind === "tv" ? "series" : "movie",
+    title: String(r.title || r.name || q).slice(0, 120),
     year: yearOf(r) || void 0,
     ...rating > 0 ? { rating } : {},
     ...r.poster_path ? { poster: "https://image.tmdb.org/t/p/w342" + r.poster_path } : {},
     ...r.overview ? { overview: String(r.overview).slice(0, 160) } : {}
   };
+}
+var screenable = (answer, kind) => (answer && answer.results || []).map((r) => r.media_type ? r : { ...r, media_type: kind }).filter((r) => (r.media_type === "movie" || r.media_type === "tv") && !r.adult && r.id > 0);
+function cardFrom(answer, t) {
+  const ok = screenable(answer).filter((r2) => !t.kind || r2.media_type === t.kind);
+  const r = t.year && ok.find((x) => Math.abs(yearOf(x) - t.year) <= 1) || ok[0];
+  return r ? toCard(r, r.media_type, t.q) : null;
 }
 var norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
 function matchPlugins(card2, entries) {
@@ -395,29 +398,32 @@ var wait = async (ms) => {
   return null;
 };
 var within = (p, ms) => typeof kino.sleep === "function" ? Promise.race([p, wait(ms).catch(() => p)]) : p;
+async function labelPlugins(card2) {
+  try {
+    if (kino.plugins && typeof kino.plugins.callAll === "function") {
+      const plugins = matchPlugins(card2, await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb }));
+      if (plugins.length) card2.plugins = plugins.slice(0, 2);
+    }
+  } catch (e) {
+  }
+  return card2;
+}
+async function labelled(cards) {
+  const seen = /* @__PURE__ */ new Set();
+  const unique = cards.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb));
+  return (await Promise.all(unique.map((c) => within(labelPlugins(c), 12e3)))).filter(Boolean);
+}
 async function resolveCards(titles) {
   if (typeof kino.tmdb !== "function") return [];
   const language = isEs() ? "es-ES" : "en-US";
   const one = async (t) => {
     try {
-      const card2 = cardFrom(await kino.tmdb("/search/multi", { query: t.q, language, include_adult: false, page: 1 }), t);
-      if (!card2) return null;
-      try {
-        if (kino.plugins && typeof kino.plugins.callAll === "function") {
-          const entries = await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb });
-          const plugins = matchPlugins(card2, entries);
-          if (plugins.length) card2.plugins = plugins.slice(0, 2);
-        }
-      } catch (e) {
-      }
-      return card2;
+      return cardFrom(await kino.tmdb("/search/multi", { query: t.q, language, include_adult: false, page: 1 }), t);
     } catch (e) {
       return null;
     }
   };
-  const all = await Promise.all(titles.map((t) => within(one(t), 12e3)));
-  const seen = /* @__PURE__ */ new Set();
-  return all.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb));
+  return labelled(await Promise.all(titles.map((t) => within(one(t), 12e3))));
 }
 
 // src/settings.js
@@ -477,6 +483,81 @@ function settingsView(state, ctx = {}) {
     ])
   ];
   return { body: { type: "SingleChildScrollView", key: "set-scroll", children: [{ type: "Column", key: "set-col", gap: 12, padding: { x: 12, y: 8 }, children }] } };
+}
+
+// src/tools.js
+var MAX_TOOL_CARDS = 8;
+var PLANNER_MODEL = "gpt-4o-mini";
+var PLANNER_ES = "Eres el buscador de ClaudIA dentro de la app Kino. Lee el \xFAltimo mensaje de la persona (y el contexto) y decide qu\xE9 buscar en TMDB para mostrarle fichas de pel\xEDculas o series. Responde SOLO con una de estas l\xEDneas, sin nada m\xE1s:\n[[TMDB_BUSCAR: t\xEDtulo]] para t\xEDtulos concretos que se nombran o de los que se habla (varios separados por |, como mucho 6)\n[[TMDB_DESCUBRIR: tipo=pelicula; genero=accion; anio=2024; orden=popular]] para recomendaciones por g\xE9nero, a\xF1o o calidad (tipo pelicula o serie; anio y genero opcionales; orden popular o mejor)\n[[TMDB_TENDENCIAS: tipo=pelicula; periodo=semana]] para lo que est\xE1 de moda, estrenos o lo m\xE1s visto (tipo pelicula, serie o todo; periodo dia o semana)\n[[NINGUNA]] si no hace falta mostrar t\xEDtulos.";
+var PLANNER_EN = "You are ClaudIA's search step inside the Kino app. Read the person's last message (and the context) and decide what to look up on TMDB to show movie or series cards. Reply ONLY with one of these lines, nothing else:\n[[TMDB_BUSCAR: title]] for specific titles named or discussed (several separated by |, at most 6)\n[[TMDB_DESCUBRIR: tipo=pelicula; genero=action; anio=2024; orden=popular]] for recommendations by genre, year or quality (tipo pelicula or serie; anio and genero optional; orden popular or mejor)\n[[TMDB_TENDENCIAS: tipo=pelicula; periodo=semana]] for what is trending, new or most watched (tipo pelicula, serie or todo; periodo dia or semana)\n[[NINGUNA]] when no titles need showing.";
+var TAG = /\[\[\s*(TMDB_BUSCAR|TMDB_DESCUBRIR|TMDB_TENDENCIAS|NINGUNA)\s*:?\s*([^\]]*)\]\]/i;
+var norm2 = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+var kindOf = (v, all = false) => /serie|tv|show/.test(v) ? "tv" : all && /todo|all|ambos/.test(v) ? "all" : "movie";
+function parseTool(text) {
+  const m = TAG.exec(String(text || ""));
+  if (!m) return null;
+  const name = m[1].toUpperCase();
+  const body = m[2].trim();
+  const o = Object.fromEntries(body.split(";").map((p) => p.split("=").map(norm2)).filter((p) => p.length === 2 && p[0] && p[1]));
+  if (name === "TMDB_BUSCAR") {
+    const queries = body.split("|").map((q) => q.trim().slice(0, 100)).filter(Boolean).slice(0, 6);
+    return queries.length ? { tool: "buscar", queries } : null;
+  }
+  if (name === "TMDB_DESCUBRIR") {
+    const year = +((/\b(18|19|20)\d\d\b/.exec(o.anio || o.year || "") || [])[0] || 0);
+    return { tool: "descubrir", kind: kindOf(o.tipo || o.type || ""), genre: o.genero || o.genre || "", ...year ? { year } : {}, order: /mejor|best|top|valor/.test(o.orden || o.order || "") ? "best" : "popular" };
+  }
+  if (name === "TMDB_TENDENCIAS") return { tool: "tendencias", kind: kindOf(o.tipo || o.type || "", true), period: /dia|day|hoy/.test(o.periodo || o.period || "") ? "day" : "week" };
+  return null;
+}
+async function planTool(secret, text, history = []) {
+  try {
+    return parseTool(await chat(secret, text, PLANNER_MODEL, history.slice(-6), { system: isEs() ? PLANNER_ES : PLANNER_EN, temperature: 0 }));
+  } catch (e) {
+    return null;
+  }
+}
+async function genreId(kind, name, language) {
+  if (!name) return null;
+  const want = norm2(name);
+  const list = (await kino.tmdb(`/genre/${kind}/list`, { language }) || {}).genres || [];
+  const g = list.find((x) => norm2(x.name) === want) || list.find((x) => norm2(x.name).includes(want) || want.includes(norm2(x.name)));
+  return g ? g.id : null;
+}
+async function toolCards(t) {
+  if (!t || typeof kino.tmdb !== "function") return [];
+  const language = isEs() ? "es-ES" : "en-US";
+  try {
+    let cards = [];
+    if (t.tool === "buscar") {
+      const one = async (q) => {
+        try {
+          return await kino.tmdb("/search/multi", { query: q, language, include_adult: false, page: 1 });
+        } catch (e) {
+          return null;
+        }
+      };
+      const answers = await Promise.all(t.queries.map((q) => within(one(q), 8e3)));
+      cards = t.queries.length === 1 ? screenable(answers[0]).slice(0, 4).map((r) => toCard(r)) : answers.map((a, i) => a && cardFrom(a, { q: t.queries[i] }));
+    } else if (t.tool === "descubrir") {
+      const g = await genreId(t.kind, t.genre, language);
+      const params = {
+        language,
+        include_adult: false,
+        page: 1,
+        sort_by: t.order === "best" ? "vote_average.desc" : "popularity.desc",
+        "vote_count.gte": t.order === "best" ? 300 : 50,
+        ...g ? { with_genres: g } : {},
+        ...t.year ? { [t.kind === "tv" ? "first_air_date_year" : "primary_release_year"]: t.year } : {}
+      };
+      cards = screenable(await kino.tmdb(`/discover/${t.kind}`, params), t.kind).map((r) => toCard(r));
+    } else if (t.tool === "tendencias") {
+      cards = screenable(await kino.tmdb(`/trending/${t.kind}/${t.period}`, { language })).map((r) => toCard(r));
+    }
+    return labelled(cards.filter(Boolean).slice(0, MAX_TOOL_CARDS));
+  } catch (e) {
+    return [];
+  }
 }
 
 // src/chat.js
@@ -566,7 +647,7 @@ function userRow(m, i) {
 }
 var paragraphs = (text) => String(text).split(/\n+/).filter((l) => l.trim()).flatMap(chunks);
 var cardStrip = (m, i, loading) => {
-  const kids = loading ? m.titles.map((t, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 })) : m.cards.map((c, j) => movieCard(c, i, j));
+  const kids = loading ? Array.from({ length: m.titles ? m.titles.length : 4 }, (_, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 })) : m.cards.map((c, j) => movieCard(c, i, j));
   return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", padding: { y: 4 }, children: [{ type: "Row", key: `mv-row-${i}`, gap: 12, crossAxisAlignment: "start", children: kids }] };
 };
 function movieCard(c, i, j) {
@@ -601,7 +682,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   ];
   if (!m.error && shown === m.text) {
     if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
-    else if (cardsLoading && m.titles) kids.push(cardStrip(m, i, true));
+    else if (cardsLoading) kids.push(cardStrip(m, i, true));
   }
   if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 3e4 } });
   if (last && !busy && !m.error) {
@@ -613,19 +694,20 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   }
   return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 12, padding: { x: 12, y: 8 }, children: kids };
 }
-var liveBubble = () => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: [
+var liveBubble = (cards, searching) => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 12, padding: { x: 12, y: 8 }, children: [
   { type: "Row", key: "bh-live", crossAxisAlignment: "center", gap: 8, children: [
     { type: "CircleAvatar", key: "av-live", image: LOGO, radius: 14, labelText: "ClaudIA" },
     { type: "Text", key: "bn-live", style: "p", bold: true, weight: 1, text: "ClaudIA" }
   ] },
-  { type: "Text", key: "live", text: "\u2026" }
+  { type: "Text", key: "live", text: "\u2026" },
+  ...cards ? [cardStrip({ cards }, "live", false)] : searching ? [cardStrip({}, "live", true)] : []
 ] });
 var typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
   { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
   { type: "CircularProgressIndicator", key: "typing-ld" },
   { type: "Text", key: "typing-t", style: "caption", color: "muted", text: "ClaudIA est\xE1 escribiendo\u2026", textEn: "ClaudIA is typing\u2026" }
 ] });
-var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.reveal ? { ms: 1e3, event: "reveal" } : state.needCards ? { ms: 1e3, event: "cards" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
+var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.needTools ? { ms: 1e3, event: "tools" } : state.reveal ? { ms: 1e3, event: "reveal" } : state.needCards ? { ms: 1e3, event: "cards" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
 function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
   const tv = ctx.device === "tv";
@@ -634,13 +716,21 @@ function chatView(state, ctx = {}) {
   const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId;
   const live = !!state.live && state.live.convId === state.convId;
   const busy = mine || live || !!rev;
+  const searching = !!state.needTools && state.needTools.convId === state.convId;
+  const tc = state.toolCards && state.toolCards.convId === state.convId ? state.toolCards : null;
   const items = [];
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
-    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
+    else items.push(botRow(m, i, {
+      tv,
+      last: i === messages.length - 1,
+      busy,
+      shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text,
+      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || searching && m.at >= state.needTools.at)
+    }));
   });
-  if (live) items.push(liveBubble());
+  if (live) items.push(liveBubble(tc && tc.cards, searching));
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
       { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
@@ -697,6 +787,8 @@ async function startTurn(state, text, push, ctx = {}) {
     state.needSuggest = false;
     state.needCards = null;
     state.reveal = null;
+    state.toolCards = null;
+    state.needTools = cardsOn() ? { convId: state.convId, text, at: Date.now() } : null;
     if (canStream(state, ctx)) {
       const cid = state.convId;
       state.live = { convId: cid, text };
@@ -732,12 +824,14 @@ function streamDone(state, arg = {}) {
 function saveReply(state, cid, d, raw, reveal) {
   const reply = raw.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
   const { text: clean, titles } = parseTitles(reply);
-  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...titles.length ? { titles } : {} });
+  const found = state.toolCards && state.toolCards.convId === cid ? state.toolCards.cards : null;
+  if (found) state.toolCards = null;
+  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...found ? { cards: found } : titles.length ? { titles } : {} });
   d.suggests = [];
   convStore.save(cid, d);
   state.pending = null;
   state.needSuggest = cid;
-  state.needCards = titles.length && cardsOn() ? cid : null;
+  state.needCards = !found && titles.length && cardsOn() ? cid : null;
   const steps = reveal ? revealPlan(clean) : 0;
   if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
   hide(state);
@@ -760,8 +854,8 @@ function fail2(state, text, e, cid = state.convId) {
   state.reveal = null;
   hide(state);
 }
-var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa. Escribe texto plano, sin markdown (nada de ** ni #). Cuando recomiendes o hables de pel\xEDculas o series concretas, termina con una \xFAltima l\xEDnea exactamente as\xED (la persona no la ve): [[TITULOS: T\xEDtulo original o conocido (a\xF1o) | Otro t\xEDtulo (a\xF1o)]], con un m\xE1ximo de 6 t\xEDtulos y a\xF1ade \xABserie\xBB o \xABpel\xEDcula\xBB dentro del par\xE9ntesis si ayuda, por ejemplo (2016, serie). Si no hablas de t\xEDtulos concretos, no la pongas.";
-var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise. Write plain text, no markdown (no ** or #). When you recommend or discuss specific movies or series, end with one last line exactly like this (the person does not see it): [[TITLES: Original or well-known title (year) | Another title (year)]], at most 6 titles, adding series or movie inside the parentheses if it helps, e.g. (2016, series). If you do not discuss specific titles, leave it out.";
+var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino, experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, claro y conciso, en texto plano sin markdown (nada de ** ni #). La app busca en TMDB y muestra debajo de tu respuesta las fichas reales de las pel\xEDculas o series. Si la persona pide recomendaciones, listas, estrenos o lo que est\xE1 de moda, escribe solo una introducci\xF3n breve de una o dos frases, sin enumerar t\xEDtulos. Para cualquier otra pregunta, responde de forma breve y directa.";
+var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app, an expert in movies, series and anime who still helps with anything else. Reply in English, clearly and concisely, in plain text without markdown (no ** or #). The app searches TMDB and shows the real movie or series cards under your reply. When the person asks for recommendations, lists, new releases or what is trending, write only a short one- or two-sentence introduction, without listing titles. For anything else, answer briefly and directly.";
 async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) {
     state.pending = null;
@@ -803,6 +897,29 @@ async function regen(state, ctx = {}) {
   d.suggests = [];
   convStore.save(state.convId, d);
   return startTurn(state, text, false, ctx);
+}
+async function runTools(state) {
+  const job = state.needTools;
+  state.needTools = null;
+  if (!job) return { state };
+  let cards = [];
+  try {
+    const { jwtSecret } = await getSecret();
+    cards = await toolCards(await planTool(jwtSecret, job.text, historyFor(job.convId, job.text)));
+  } catch (e) {
+    cards = [];
+  }
+  if (!cards.length) return { state };
+  const d = convStore.load(job.convId);
+  const m = [...d.messages].reverse().find((x) => x.role === "bot" && !x.error && x.at >= job.at);
+  if (m) {
+    if (!m.cards) {
+      m.cards = cards;
+      delete m.titles;
+      convStore.save(job.convId, d);
+    }
+  } else state.toolCards = { convId: job.convId, cards };
+  return { state };
 }
 async function runCards(state) {
   const cid = typeof state.needCards === "string" ? state.needCards : state.convId;
@@ -920,6 +1037,22 @@ var convCard = (e, k) => ({ type: "Card", key: "rc-" + k, variant: "filled", rad
     ...e.preview ? [{ type: "Text", key: "rc-p" + k, style: "caption", color: "muted", maxLines: 2, text: e.preview }] : []
   ] }
 ] });
+var askHome = (ctx = {}) => ctx.device !== "tv" && !kino.storage.get("homeAsked");
+var homeInvite = () => ({ type: "Card", key: "home-pin", variant: "filled", background: "surfaceVariant", radius: "large", padding: 16, margin: { x: 12, y: 4 }, children: [
+  { type: "Column", key: "home-pin-c", gap: 12, children: [
+    { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
+      { type: "CircleAvatar", key: "home-pin-av", image: LOGO, radius: 20, labelText: "ClaudIA" },
+      { type: "Column", key: "home-pin-t", weight: 1, gap: 4, children: [
+        { type: "Text", key: "home-pin-h", style: "p", bold: true, ...twin3("Agrega ClaudIA a tu pantalla de inicio", "Add ClaudIA to your home screen") },
+        { type: "Text", key: "home-pin-s", style: "caption", color: "muted", ...twin3("\xC1brela de un toque, sin buscarla en Kino.", "Open it with one tap, without looking for it in Kino.") }
+      ] }
+    ] },
+    { type: "Row", key: "home-pin-b", justify: "end", gap: 8, children: [
+      { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: "homeNo" } },
+      { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: "homeYes" } }
+    ] }
+  ] }
+] });
 var section = (key2, es, en, extra = []) => ({ type: "Row", key: key2, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
   { type: "Text", key: key2 + "-t", style: "h5", bold: true, weight: 1, ...twin3(es, en) },
   ...extra
@@ -939,6 +1072,7 @@ function homeView(state, ctx = {}) {
       ...imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []
     ] },
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
+    ...askHome(ctx) ? [homeInvite()] : [],
     { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin3("\xBFEn qu\xE9 te ayudo hoy?", "How can I help you today?") },
     { type: "Column", key: "home-input", padding: { x: 12, y: 4 }, children: [inputBar("home-in", {
       field: { type: "TextField", key: "homeMsg", maxLength: 2e3, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
@@ -1056,6 +1190,12 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
     case "setCards":
       setFlag(name === "setStream" ? "stream" : "cards", v === true || v === "true");
       return { state: init(state) };
+    case "homeYes":
+      kino.storage.set("homeAsked", "1");
+      return ctx.device === "tv" ? { state: init(state) } : { state: init(state), go: { addShortcut: true } };
+    case "homeNo":
+      kino.storage.set("homeAsked", "1");
+      return { state: init(state) };
     case "delAll":
       init(state);
       clearConvs();
@@ -1107,6 +1247,13 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
         return await runCards(state);
       } catch (e) {
         state.needCards = null;
+        return { state };
+      }
+    case "tools":
+      try {
+        return await runTools(state);
+      } catch (e) {
+        state.needTools = null;
         return { state };
       }
     case "suggest":

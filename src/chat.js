@@ -6,6 +6,7 @@ import { LOGO, isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js
 import { convStore } from "./convs.js";
 import { parseTitles, resolveCards } from "./cards.js";
 import { streamOn, cardsOn } from "./settings.js";
+import { planTool, toolCards } from "./tools.js";
 
 export { convStore };
 
@@ -94,7 +95,7 @@ function userRow(m, i) {
 const paragraphs = (text) => String(text).split(/\n+/).filter((l) => l.trim()).flatMap(chunks);
 
 const cardStrip = (m, i, loading) => {
-  const kids = loading ? m.titles.map((t, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 }))
+  const kids = loading ? Array.from({ length: m.titles ? m.titles.length : 4 }, (_, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 }))
     : m.cards.map((c, j) => movieCard(c, i, j));
   return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", padding: { y: 4 }, children: [{ type: "Row", key: `mv-row-${i}`, gap: 12, crossAxisAlignment: "start", children: kids }] };
 };
@@ -133,7 +134,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   ];
   if (!m.error && shown === m.text) {
     if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
-    else if (cardsLoading && m.titles) kids.push(cardStrip(m, i, true));
+    else if (cardsLoading) kids.push(cardStrip(m, i, true));
   }
   if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 30000 } });
   if (last && !busy && !m.error) {
@@ -147,12 +148,13 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
 }
 
 // While a stream runs: the bot bubble whose Text (key "live") Kino fills by itself.
-const liveBubble = () => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: [
+const liveBubble = (cards, searching) => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 12, padding: { x: 12, y: 8 }, children: [
   { type: "Row", key: "bh-live", crossAxisAlignment: "center", gap: 8, children: [
     { type: "CircleAvatar", key: "av-live", image: LOGO, radius: 14, labelText: "ClaudIA" },
     { type: "Text", key: "bn-live", style: "p", bold: true, weight: 1, text: "ClaudIA" },
   ] },
   { type: "Text", key: "live", text: "…" },
+  ...(cards ? [cardStrip({ cards }, "live", false)] : searching ? [cardStrip({}, "live", true)] : []),
 ] });
 
 // The "typing" bubble always exists in the tree; `hidden` follows the pending turn.
@@ -163,7 +165,7 @@ const typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pendin
 ] });
 
 // Root timer: one tic per second while a reply is to fetch, to reveal, or its suggestions are to fetch.
-export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.reveal ? { ms: 1000, event: "reveal" } : state.needCards ? { ms: 1000, event: "cards" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
+export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.needTools ? { ms: 1000, event: "tools" } : state.reveal ? { ms: 1000, event: "reveal" } : state.needCards ? { ms: 1000, event: "cards" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
 
 export function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
@@ -173,13 +175,16 @@ export function chatView(state, ctx = {}) {
   const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId; // a turn pending for ANOTHER conversation shows nothing here
   const live = !!state.live && state.live.convId === state.convId;
   const busy = mine || live || !!rev;
+  const searching = !!state.needTools && state.needTools.convId === state.convId;
+  const tc = state.toolCards && state.toolCards.convId === state.convId ? state.toolCards : null;
   const items = [];
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
-    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
+    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text,
+      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || (searching && m.at >= state.needTools.at)) }));
   });
-  if (live) items.push(liveBubble());
+  if (live) items.push(liveBubble(tc && tc.cards, searching));
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
       { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
@@ -235,6 +240,8 @@ export async function startTurn(state, text, push, ctx = {}) {
     state.needSuggest = false;
     state.needCards = null;
     state.reveal = null;
+    state.toolCards = null;
+    state.needTools = cardsOn() ? { convId: state.convId, text, at: Date.now() } : null;
     if (canStream(state, ctx)) {
       const cid = state.convId;
       state.live = { convId: cid, text };
@@ -277,12 +284,14 @@ export function streamDone(state, arg = {}) {
 function saveReply(state, cid, d, raw, reveal) {
   const reply = raw.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
   const { text: clean, titles } = parseTitles(reply);
-  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...(titles.length ? { titles } : {}) });
+  const found = state.toolCards && state.toolCards.convId === cid ? state.toolCards.cards : null;
+  if (found) state.toolCards = null;
+  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...(found ? { cards: found } : titles.length ? { titles } : {}) });
   d.suggests = [];
   convStore.save(cid, d);
   state.pending = null;
   state.needSuggest = cid;
-  state.needCards = titles.length && cardsOn() ? cid : null;
+  state.needCards = !found && titles.length && cardsOn() ? cid : null;
   const steps = reveal ? revealPlan(clean) : 0;
   if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
   hide(state);
@@ -302,8 +311,8 @@ function fail(state, text, e, cid = state.convId) {
   hide(state);
 }
 
-const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en películas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa. Escribe texto plano, sin markdown (nada de ** ni #). Cuando recomiendes o hables de películas o series concretas, termina con una última línea exactamente así (la persona no la ve): [[TITULOS: Título original o conocido (año) | Otro título (año)]], con un máximo de 6 títulos y añade «serie» o «película» dentro del paréntesis si ayuda, por ejemplo (2016, serie). Si no hablas de títulos concretos, no la pongas.";
-const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise. Write plain text, no markdown (no ** or #). When you recommend or discuss specific movies or series, end with one last line exactly like this (the person does not see it): [[TITLES: Original or well-known title (year) | Another title (year)]], at most 6 titles, adding series or movie inside the parentheses if it helps, e.g. (2016, series). If you do not discuss specific titles, leave it out.";
+const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino, experta en películas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en español, claro y conciso, en texto plano sin markdown (nada de ** ni #). La app busca en TMDB y muestra debajo de tu respuesta las fichas reales de las películas o series. Si la persona pide recomendaciones, listas, estrenos o lo que está de moda, escribe solo una introducción breve de una o dos frases, sin enumerar títulos. Para cualquier otra pregunta, responde de forma breve y directa.";
+const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app, an expert in movies, series and anime who still helps with anything else. Reply in English, clearly and concisely, in plain text without markdown (no ** or #). The app searches TMDB and shows the real movie or series cards under your reply. When the person asks for recommendations, lists, new releases or what is trending, write only a short one- or two-sentence introduction, without listing titles. For anything else, answer briefly and directly.";
 
 // The "reply" tic: one chat call; the pending turn always ends here, with the answer or a friendly error bubble.
 export async function runTurn(state, text = state.pending && state.pending.text) {
@@ -344,6 +353,25 @@ export async function regen(state, ctx = {}) {
   d.suggests = [];
   convStore.save(state.convId, d);
   return startTurn(state, text, false, ctx);
+}
+
+// The "tools" tic (with the reply, in parallel): the planner picks one TMDB search and its cards go on the reply, or wait for it in
+// state.toolCards while it streams. Never throws; no cards just means none.
+export async function runTools(state) {
+  const job = state.needTools;
+  state.needTools = null;
+  if (!job) return { state };
+  let cards = [];
+  try {
+    const { jwtSecret } = await getSecret();
+    cards = await toolCards(await planTool(jwtSecret, job.text, historyFor(job.convId, job.text)));
+  } catch (e) { cards = []; }
+  if (!cards.length) return { state };
+  const d = convStore.load(job.convId);
+  const m = [...d.messages].reverse().find((x) => x.role === "bot" && !x.error && x.at >= job.at);
+  if (m) { if (!m.cards) { m.cards = cards; delete m.titles; convStore.save(job.convId, d); } }
+  else state.toolCards = { convId: job.convId, cards };
+  return { state };
 }
 
 // The "cards" tic (after the reply): resolve the last answer's titles and save the cards on that message. Never throws.

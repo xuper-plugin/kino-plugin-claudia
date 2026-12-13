@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_LABELS } from "../src/api.js";
-import { convStore, chatView, onSend, runTurn, runSuggest, startTurn, everyOf, regen, revealStep } from "../src/chat.js";
+import { convStore, chatView, onSend, runTurn, runSuggest, startTurn, everyOf, regen, revealStep, runTools } from "../src/chat.js";
 
 const walk = (n, f) => { if (n && typeof n === "object") { f(n); Object.values(n).forEach((v) => walk(v, f)); } };
 const nodes = (t) => { const a = []; walk(t, (n) => a.push(n)); return a; };
@@ -134,6 +134,8 @@ test("tic reply guarda la respuesta, quita pendiente y oculta typing; luego sugg
   await runTurn(state);
   assert.ok(!state.pending);
   assert.equal(state.ui.hidden.typing, true);
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "tools" }); // the parallel TMDB search runs first
+  await runTools(state);
   assert.deepEqual(everyOf(state), { ms: 1000, event: "suggest" });
   assert.ok(nodes(chatView(state)).find((n) => n.key === "typing").hidden);
   await runSuggest(state);
@@ -238,6 +240,7 @@ test("efecto de escritura: se revela por pasos hasta el total y luego quedan chi
   await runTurn(state);
   const r = state.reveal;
   assert.ok(r && r.steps >= 2 && r.steps <= 5 && r.step === 1 && r.at === 1);
+  await runTools(state);
   assert.deepEqual(everyOf(state), { ms: 1000, event: "reveal" });
   const text = () => nodes(chatView(state)).filter((n) => /^bt-1-/.test(n.key || "")).map((n) => n.text).join("");
   let prev = text().length;

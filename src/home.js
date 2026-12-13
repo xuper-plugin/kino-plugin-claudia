@@ -2,7 +2,7 @@
 import { MODEL_LABELS } from "./api.js";
 import { HOME_CATS } from "./assistant.js";
 import { listConvs } from "./convs.js";
-import { isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js";
+import { isImmersive, topSpace, bottomSpace, pic, inputBar, LOGO } from "./ui.js";
 
 const RECENT = 4;
 const twin = (es, en) => ({ text: es, textEn: en });
@@ -12,6 +12,24 @@ const convCard = (e, k) => ({ type: "Card", key: "rc-" + k, variant: "filled", r
     pic("rc-i" + k, "recent", 32, { alignSelf: "start" }),
     { type: "Text", key: "rc-t" + k, style: "p", bold: true, maxLines: 2, text: e.title },
     ...(e.preview ? [{ type: "Text", key: "rc-p" + k, style: "caption", color: "muted", maxLines: 2, text: e.preview }] : []),
+  ] },
+] });
+
+// Once, on a phone: invite the person to pin ClaudIA to Android's home screen (Kino's go.addShortcut; the launcher confirms).
+export const askHome = (ctx = {}) => ctx.device !== "tv" && !kino.storage.get("homeAsked");
+const homeInvite = () => ({ type: "Card", key: "home-pin", variant: "filled", background: "surfaceVariant", radius: "large", padding: 16, margin: { x: 12, y: 4 }, children: [
+  { type: "Column", key: "home-pin-c", gap: 12, children: [
+    { type: "Row", key: "home-pin-r", crossAxisAlignment: "center", gap: 12, children: [
+      { type: "CircleAvatar", key: "home-pin-av", image: LOGO, radius: 20, labelText: "ClaudIA" },
+      { type: "Column", key: "home-pin-t", weight: 1, gap: 4, children: [
+        { type: "Text", key: "home-pin-h", style: "p", bold: true, ...twin("Agrega ClaudIA a tu pantalla de inicio", "Add ClaudIA to your home screen") },
+        { type: "Text", key: "home-pin-s", style: "caption", color: "muted", ...twin("Ábrela de un toque, sin buscarla en Kino.", "Open it with one tap, without looking for it in Kino.") },
+      ] },
+    ] },
+    { type: "Row", key: "home-pin-b", justify: "end", gap: 8, children: [
+      { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: "homeNo" } },
+      { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: "homeYes" } },
+    ] },
   ] },
 ] });
 
@@ -34,6 +52,7 @@ export function homeView(state, ctx = {}) {
       ...(imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []),
     ] },
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
+    ...(askHome(ctx) ? [homeInvite()] : []),
     { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin("¿En qué te ayudo hoy?", "How can I help you today?") },
     { type: "Column", key: "home-input", padding: { x: 12, y: 4 }, children: [inputBar("home-in", {
       field: { type: "TextField", key: "homeMsg", maxLength: 2000, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
