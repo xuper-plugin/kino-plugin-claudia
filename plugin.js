@@ -125,7 +125,7 @@ var TABS = [
   { key: "settings", icon: "settings", es: "Configuraci\xF3n", en: "Settings" }
 ];
 var tabBar = (tab, ctx) => ({ type: "Column", key: "tabbar", children: [
-  { type: "Row", key: "tabbar-r", justify: "spaceAround", padding: { x: 16, y: 8 }, children: TABS.map((t) => ({
+  { type: "Row", key: "tabbar-r", fill: true, justify: "spaceAround", padding: { x: 16, y: 8 }, children: TABS.map((t) => ({
     type: "Card",
     key: "tab-" + t.key,
     radius: "full",
@@ -425,7 +425,7 @@ var twin = (es, en) => ({ text: es, textEn: en });
 var streamOn = () => kino.storage.get("set:stream") !== "off";
 var cardsOn = () => kino.storage.get("set:cards") !== "off";
 var setFlag = (name, on) => on ? kino.storage.remove("set:" + name) : kino.storage.set("set:" + name, "off");
-var group = (key2, es, en, children) => ({ type: "Card", key: key2, variant: "filled", radius: "large", padding: 16, children: [
+var group = (key2, es, en, children) => ({ type: "Card", key: key2, variant: "filled", radius: "large", padding: 16, fill: true, children: [
   { type: "Column", key: key2 + "-c", gap: 12, children: [{ type: "Text", key: key2 + "-t", style: "h5", bold: true, ...twin(es, en) }, ...children] }
 ] });
 function settingsView(state, ctx = {}) {

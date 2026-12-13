@@ -9,7 +9,7 @@ export const streamOn = () => kino.storage.get("set:stream") !== "off";
 export const cardsOn = () => kino.storage.get("set:cards") !== "off";
 export const setFlag = (name, on) => (on ? kino.storage.remove("set:" + name) : kino.storage.set("set:" + name, "off"));
 
-const group = (key, es, en, children) => ({ type: "Card", key, variant: "filled", radius: "large", padding: 16, children: [
+const group = (key, es, en, children) => ({ type: "Card", key, variant: "filled", radius: "large", padding: 16, fill: true, children: [
   { type: "Column", key: key + "-c", gap: 12, children: [{ type: "Text", key: key + "-t", style: "h5", bold: true, ...twin(es, en) }, ...children] },
 ] });
 

@@ -42,7 +42,7 @@ export const TABS = [
 
 // Our own bottom bar: icons only, the open tab in a pill (Kino's NavigationBar always prints labels).
 export const tabBar = (tab, ctx) => ({ type: "Column", key: "tabbar", children: [
-  { type: "Row", key: "tabbar-r", justify: "spaceAround", padding: { x: 16, y: 8 }, children: TABS.map((t) => (
+  { type: "Row", key: "tabbar-r", fill: true, justify: "spaceAround", padding: { x: 16, y: 8 }, children: TABS.map((t) => (
     { type: "Card", key: "tab-" + t.key, radius: "full", padding: { x: 24, y: 8 }, onTap: { event: "tab", arg: t.key }, tooltip: t.es, tooltipEn: t.en,
       ...(tab === t.key ? { background: "surfaceVariant" } : { variant: "outlined", border: { width: 0 } }),
       children: [{ type: "Icon", key: "tab-i-" + t.key, name: t.icon, ...(tab === t.key ? {} : { color: "muted" }) }] })) },
