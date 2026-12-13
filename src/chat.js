@@ -109,7 +109,7 @@ function movieCard(c, i, j) {
           ...(meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : []),
           ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "En " + p, textEn: "On " + p })),
           // Kino's title page: every source the person has, one tap from playing (a screen cannot play another plugin's movie).
-          { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver ahora", labelTextEn: "Watch now", onPressed: open },
+          { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
         ] },
       ] },
     ] };
