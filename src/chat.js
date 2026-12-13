@@ -111,7 +111,11 @@ function movieCard(c, i, j) {
           ...(meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : []),
           ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "En " + p, textEn: "On " + p })),
           // Kino's title page: every source the person has, one tap from playing (a screen cannot play another plugin's movie).
-          { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
+          c.play
+            // A series a plugin has: its first chapter plays in that plugin (Kino opens the series there when it has no S1E1).
+            ? { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Reproducir", labelTextEn: "Play",
+              onPressed: { go: { episode: { origin: c.play.origin, ref: c.play.ref, season: 1, episode: 1, ...(c.play.id ? { id: c.play.id } : {}), title: c.title.slice(0, 200) } } } }
+            : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open },
         ] },
       ] },
     ] };

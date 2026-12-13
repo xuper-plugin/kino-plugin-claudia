@@ -139,3 +139,23 @@ test("ciclo completo con mezcla de Kino: send → reply → reveal → cards →
   assert.equal(bot[0].text, "Mira estas.");
   assert.equal(bot[0].cards.length, 1);
 });
+
+test("serie que tiene un plugin: Reproducir abre su capítulo 1 con go.episode en ese plugin; película: Ver", async () => {
+  const { seriesSource, labelPlugins } = await import("../src/cards.js");
+  const entries = [{ repo: "xuper-plugin/kino-plugin-latino", id: "latino", name: "Latino", ok: true, value: [{ id: "bb-1", ref: "/serie/breaking-bad", title: "Breaking Bad", kind: "series", tmdb: 1396 }] }];
+  const serie = { tmdb: 1396, kind: "series", title: "Breaking Bad", year: 2008 };
+  assert.deepEqual(seriesSource(serie, entries), { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", id: "bb-1", name: "Latino" });
+  assert.equal(seriesSource({ ...serie, kind: "movie" }, entries), null);
+  assert.equal(seriesSource(serie, [{ ...entries[0], ok: false }]), null);
+  assert.equal(seriesSource(serie, [{ ...entries[0], value: [{ ...entries[0].value[0], id: "no válido!" }] }]).id, undefined);
+  install({ plugins: { callAll: async () => entries } });
+  const card = await labelPlugins({ ...serie });
+  assert.deepEqual(card.plugins, ["Latino"]);
+  assert.equal(card.play.origin, "xuper-plugin/kino-plugin-latino");
+  convStore.save("S", { messages: [{ role: "user", text: "q", at: 1 }, { role: "bot", text: "r", at: 2, cards: [card, { tmdb: 4, kind: "movie", title: "Mad Max" }] }], suggests: [] });
+  const ns = nodes(chatView({ convId: "S", model: "GPT-4o" }, {}));
+  const play = ns.find((n) => n.key === "mv-go-1-0");
+  assert.equal(play.labelText, "Reproducir");
+  assert.deepEqual(play.onPressed.go.episode, { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", season: 1, episode: 1, id: "bb-1", title: "Breaking Bad" });
+  assert.equal(ns.find((n) => n.key === "mv-go-1-1").labelText, "Ver");
+});

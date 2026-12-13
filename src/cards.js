@@ -62,12 +62,31 @@ export function matchPlugins(card, entries) {
 const wait = async (ms) => { for (; ms > 0; ms -= 5000) await kino.sleep(Math.min(ms, 5000)); return null; };
 export const within = (p, ms) => (typeof kino.sleep === "function" ? Promise.race([p, wait(ms).catch(() => p)]) : p);
 
+const EPISODE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
+
+/**
+ * Where to play a series card: the first plugin whose catalog door has it, as Kino's go.episode wants it (that plugin's repo as
+ * `origin`, its own series `ref` and `id`). null for a movie (go.episode plays only series chapters) or when no plugin has it.
+ */
+export function seriesSource(card, entries) {
+  if (!card || card.kind !== "series") return null;
+  for (const e of entries || []) {
+    if (!e || !e.ok || !Array.isArray(e.value) || !e.repo) continue;
+    const it = e.value.find((x) => x && x.ref && ((x.tmdb && x.tmdb === card.tmdb) || norm(x.title) === norm(card.title)));
+    if (it) return { origin: String(e.repo), ref: String(it.ref).slice(0, 4096), ...(EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {}), name: String(e.name || e.repo) };
+  }
+  return null;
+}
+
 /** Adds where to watch a card (the plugins whose catalog door has it, at most 2); never throws. */
 export async function labelPlugins(card) {
   try {
     if (kino.plugins && typeof kino.plugins.callAll === "function") {
-      const plugins = matchPlugins(card, await kino.plugins.callAll("xuper", "search", { q: card.title, type: card.kind, tmdb: card.tmdb }));
+      const entries = await kino.plugins.callAll("xuper", "search", { q: card.title, type: card.kind, tmdb: card.tmdb });
+      const plugins = matchPlugins(card, entries);
       if (plugins.length) card.plugins = plugins.slice(0, 2);
+      const play = seriesSource(card, entries);
+      if (play) card.play = play;
     }
   } catch (e) { /* no labels */ }
   return card;

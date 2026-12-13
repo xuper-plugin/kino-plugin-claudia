@@ -398,11 +398,24 @@ var wait = async (ms) => {
   return null;
 };
 var within = (p, ms) => typeof kino.sleep === "function" ? Promise.race([p, wait(ms).catch(() => p)]) : p;
+var EPISODE_ID = /^[A-Za-z0-9._~-]{1,128}$/;
+function seriesSource(card2, entries) {
+  if (!card2 || card2.kind !== "series") return null;
+  for (const e of entries || []) {
+    if (!e || !e.ok || !Array.isArray(e.value) || !e.repo) continue;
+    const it = e.value.find((x) => x && x.ref && (x.tmdb && x.tmdb === card2.tmdb || norm(x.title) === norm(card2.title)));
+    if (it) return { origin: String(e.repo), ref: String(it.ref).slice(0, 4096), ...EPISODE_ID.test(String(it.id || "")) ? { id: String(it.id) } : {}, name: String(e.name || e.repo) };
+  }
+  return null;
+}
 async function labelPlugins(card2) {
   try {
     if (kino.plugins && typeof kino.plugins.callAll === "function") {
-      const plugins = matchPlugins(card2, await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb }));
+      const entries = await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb });
+      const plugins = matchPlugins(card2, entries);
       if (plugins.length) card2.plugins = plugins.slice(0, 2);
+      const play = seriesSource(card2, entries);
+      if (play) card2.play = play;
     }
   } catch (e) {
   }
@@ -663,7 +676,15 @@ function movieCard(c, i, j) {
         ...meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : [],
         ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "En " + p, textEn: "On " + p })),
         // Kino's title page: every source the person has, one tap from playing (a screen cannot play another plugin's movie).
-        { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open }
+        c.play ? {
+          type: "Button",
+          key: `mv-go-${i}-${j}`,
+          variant: "primary",
+          icon: "play",
+          labelText: "Reproducir",
+          labelTextEn: "Play",
+          onPressed: { go: { episode: { origin: c.play.origin, ref: c.play.ref, season: 1, episode: 1, ...c.play.id ? { id: c.play.id } : {}, title: c.title.slice(0, 200) } } }
+        } : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open }
       ] }
     ] }
   ] };
