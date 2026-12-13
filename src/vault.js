@@ -22,27 +22,44 @@ function decrypt(blob) {
   return { jwtSecret: o.jwtSecret };
 }
 
-/** { jwtSecret } del Vault (descifrando el blob con la clave sellada). Llamar SOLO desde screenEvent. */
-export async function getSecret() {
-  // caché fresca: descifra el blob guardado sin ir al vault
+const MAX_MS = 7 * 24 * 60 * 60 * 1000;
+
+// El blob se guarda 7 días: kino.vault.get() NO funciona en una puerta del protocolo, solo en llamadas de la persona.
+function cached(maxAge) {
   try {
     const raw = kino.storage.get(KEY);
     const at = Number(kino.storage.get(AT_KEY) || 0);
-    if (raw && Date.now() - at < FRESH_MS) {
-      const blob = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (validBlob(blob)) { const c = decrypt(blob); if (c) return c; }
-    }
-  } catch (e) { /* caché inservible: se pide al vault */ }
+    if (!raw || Date.now() - at >= maxAge) return null;
+    const blob = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return validBlob(blob) ? decrypt(blob) : null;
+  } catch (e) { return null; }
+}
 
-  // del vault (propaga not_member/not_found/… con su code)
-  const blob = await kino.vault.get();
-  if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inválido"), { code: "unavailable" });
-  const c = decrypt(blob);
-  if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+/** { jwtSecret } del Vault (caché < 1 h; si el vault falla, la caché < 7 días). Llamar SOLO desde una llamada de la persona. */
+export async function getSecret() {
+  const fresh = cached(FRESH_MS);
+  if (fresh) return fresh;
   try {
-    kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }));
-    kino.storage.set(AT_KEY, String(Date.now()));
-  } catch (e) { /* sin caché: se renueva en la próxima apertura */ }
+    const blob = await kino.vault.get();
+    if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inválido"), { code: "unavailable" });
+    const c = decrypt(blob);
+    if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+    try {
+      kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
+      kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
+    } catch (e) { /* sin caché: se renueva en la próxima apertura */ }
+    return c;
+  } catch (e) {
+    const old = cached(MAX_MS);
+    if (old) return old;
+    throw e;
+  }
+}
+
+/** Para la puerta: solo la caché (hasta 7 días), nunca el vault. */
+export async function getCachedSecret() {
+  const c = cached(MAX_MS);
+  if (!c) throw Object.assign(new Error("Abre ClaudIA una vez para activarla."), { code: "unavailable" });
   return c;
 }
 

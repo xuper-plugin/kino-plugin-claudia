@@ -61,3 +61,4 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     default: return null;
   }
 }
+export { proto_ai_ask } from "./door.js";

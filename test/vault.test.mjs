@@ -47,3 +47,30 @@ test("blob que no descifra a jwtSecret -> unavailable", async () => {
   clearSecret();
   await assert.rejects(() => getSecret(), (e) => e.code === "unavailable");
 });
+
+import { getCachedSecret } from "../src/vault.js";
+const H = 60 * 60 * 1000, D = 24 * H;
+const age = (h, ms) => h.store.set("vaultBlobAt", String(Date.now() - ms));
+
+test("tras 1 h la caché se refresca del vault", async () => {
+  const h = setup(); clearSecret();
+  await getSecret(); age(h, 2 * H);
+  await getSecret();
+  assert.equal(h.calls(), 2);
+});
+
+test("la puerta usa la caché de hasta 7 días sin tocar el vault", async () => {
+  const h = setup(); clearSecret();
+  await getSecret(); age(h, 6 * D);
+  assert.equal((await getCachedSecret()).jwtSecret, "test-secret");
+  assert.equal(h.calls(), 1);
+  age(h, 8 * D);
+  await assert.rejects(() => getCachedSecret(), /Abre ClaudIA/);
+});
+
+test("vault caído con caché < 7 días: getSecret usa la caché", async () => {
+  const h = setup(); clearSecret();
+  await getSecret(); age(h, 2 * D);
+  globalThis.kino.vault.get = async () => { throw Object.assign(new Error("x"), { code: "unavailable" }); };
+  assert.equal((await getSecret()).jwtSecret, "test-secret");
+});
