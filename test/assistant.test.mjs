@@ -20,5 +20,5 @@ test("pickPrompt resuelve args validos y rechaza invalidos", () => {
 test("cada plantilla tocable usa asPick con arg resoluble", () => {
   const taps = nodes(assistantView({})).filter((n) => n.onTap);
   assert.equal(taps.length, CATEGORIES.reduce((s, c) => s + c.prompts.length, 0));
-  for (const t of taps) { assert.equal(t.onTap, "asPick"); assert.ok(pickPrompt(t.arg)); }
+  for (const t of taps) { assert.equal(t.onTap.event, "asPick"); assert.ok(pickPrompt(t.onTap.arg)); }
 });

@@ -1,4 +1,5 @@
 // Assistant tab: curated prompt templates. Tapping one fires asPick with arg "<categoryId>:<index>".
+import { isImmersive, topSpace } from "./ui.js";
 const P = (title, titleEn, text, textEn) => ({ title, titleEn, text, textEn });
 
 export const CATEGORIES = [
@@ -41,12 +42,18 @@ export function pickPrompt(arg) {
   return p ? { text: p.text, textEn: p.textEn } : null;
 }
 
-export function assistantView(state) {
-  const children = [];
+export function assistantView(state, ctx = {}) {
+  const children = isImmersive(ctx) ? [topSpace(ctx, "as-top")] : [];
   for (const c of CATEGORIES) {
     children.push({ type: "Text", key: "cat-" + c.id, style: "h5", bold: true, padding: { x: 16, y: 8 }, ...twin(c.label, c.labelEn) });
-    c.prompts.forEach((p, i) => children.push({ type: "ListTile", key: `pick-${c.id}-${i}`, leading: { type: "Icon", key: `ic-${c.id}-${i}`, name: c.icon },
-      ...twin(p.title, p.titleEn, "title"), onTap: "asPick", arg: `${c.id}:${i}` }));
+    children.push({ type: "GridView", key: "grid-" + c.id, columns: 2, gap: 8, padding: { x: 12 }, children: c.prompts.map((p, i) => (
+      { type: "Card", key: `pick-${c.id}-${i}`, variant: "outlined", padding: 12, onTap: { event: "asPick", arg: `${c.id}:${i}` }, children: [
+        { type: "Column", key: `pick-c-${c.id}-${i}`, gap: 4, children: [
+          { type: "Icon", key: `ic-${c.id}-${i}`, name: c.icon, color: "primary" },
+          { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 2, ...twin(p.title, p.titleEn) },
+          { type: "Text", key: `pp-${c.id}-${i}`, style: "caption", color: "muted", maxLines: 2, ...twin(p.text, p.textEn) },
+        ] },
+      ] })) });
   }
   return { type: "Scaffold", key: "assistant", body: { type: "SingleChildScrollView", key: "assistant-scroll", children } };
 }

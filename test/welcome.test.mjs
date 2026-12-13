@@ -29,3 +29,10 @@ test("tv welcome uses QR and keeps Ingresar", () => {
   assert.ok(s.has("pwEnter") && !s.has("pwKofi"));
   assert.match(JSON.stringify(v), /QrImage/);
 });
+
+test("welcome: logo arriba e inmersiva solo con caps", () => {
+  const imm = welcomeView({ caps: ["immersive"], insets: { top: 37 } });
+  assert.equal(imm.immersive, true);
+  assert.match(JSON.stringify(imm), /"key":"pwLogo"/);
+  assert.equal(welcomeView({}).immersive, undefined);
+});

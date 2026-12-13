@@ -3,6 +3,7 @@ import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
 import { chatView, onSend, runTurn } from "./chat.js";
 import { assistantView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
+import { isImmersive } from "./ui.js";
 
 const savedModel = () => { const m = kino.storage.get("model"); return MODEL_LABELS.includes(m) ? m : null; };
 const init = (state) => { state.model = state.model || savedModel() || MODEL_LABELS[0]; state.convId = state.convId || "main"; state.tab = state.tab || "chat"; return state; };
@@ -11,9 +12,9 @@ export async function screen({ state = {}, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
   const assistant = state.tab === "assistant";
-  const v = assistant ? assistantView(state) : chatView(state);
+  const v = assistant ? assistantView(state, ctx) : chatView(state, ctx);
   return {
-    type: "Scaffold", key: "root",
+    type: "Scaffold", key: "root", ...(isImmersive(ctx) ? { immersive: true } : {}),
     body: v.body,
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
@@ -34,6 +35,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "pwCafecito": return { go: { url: CAFECITO } };
     case "tab": state.tab = v === "assistant" ? "assistant" : "chat"; return { state: init(state) };
     case "model": if (MODEL_LABELS.includes(v)) { state.model = v; kino.storage.set("model", v); } return { state: init(state) };
+    case "share": return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat": init(state); kino.storage.remove("conv:" + state.convId); return { state };
     case "send": {
       init(state);

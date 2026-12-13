@@ -25,7 +25,10 @@ test("runTurn agrega respuesta del bot y follow-ups al historial (storage)", asy
   const { state } = await onSend(s, "2+2?");
   const out = await runTurn(state, "2+2?");
   assert.ok(out.state);
-  assert.deepEqual(convStore.load("c1"), { messages: [{ role: "user", text: "2+2?" }, { role: "bot", text: "4" }], suggests: ["a"] });
+  const d = convStore.load("c1");
+  assert.deepEqual(d.messages.map(({ at, ...m }) => m), [{ role: "user", text: "2+2?" }, { role: "bot", text: "4" }]);
+  assert.ok(d.messages.every((m) => m.at > 0));
+  assert.deepEqual(d.suggests, ["a"]);
 });
 
 test("runTurn con error de red guarda burbuja de error amable", async () => {
@@ -37,17 +40,58 @@ test("runTurn con error de red guarda burbuja de error amable", async () => {
   assert.ok(last.error && last.retry === "hola" && /Sin conexión/.test(last.text) && !/offline/.test(last.text));
 });
 
-test("chatView dibuja una burbuja por mensaje y el dropdown de 4 modelos", () => {
+test("chatView dibuja una burbuja por mensaje y el menú de 4 modelos", () => {
   install(async () => null);
   convStore.save("c1", { messages: [{ role: "user", text: "hi" }, { role: "bot", text: "yo" }], suggests: ["x"] });
   const ns = nodes(chatView(S()));
   assert.equal(ns.filter((n) => /^bubble-/.test(n.key || "")).length, 2);
-  const dd = ns.find((n) => n.type === "DropdownButton");
-  assert.deepEqual(dd.options.map((o) => o.label), MODEL_LABELS);
-  assert.equal(dd.options.length, 4);
-  assert.equal(dd.value, "GPT-4o");
+  const menu = ns.find((n) => n.type === "PopupMenuButton");
+  assert.deepEqual(menu.items.map((o) => o.label), MODEL_LABELS);
+  assert.equal(menu.items.length, 4);
+  assert.ok(menu.items.every((o) => o.onTap.event === "model" && o.onTap.arg === o.label));
+  assert.equal(ns.find((n) => n.key === "model-btn").labelText, "GPT-4o ▾");
   assert.ok(ns.some((n) => n.onTap?.event === "followup" && n.onTap.arg === "x"));
-  assert.ok(ns.some((n) => n.key === "msg" && n.type === "TextField"));
+  const tf = ns.find((n) => n.key === "msg" && n.type === "TextField");
+  assert.equal(tf.trailingIcon, "send");
+  assert.equal(tf.onTrailingTap.event, "send");
+  assert.ok(!ns.some((n) => n.key === "send"));
+});
+
+test("nueva conversación solo con mensajes", () => {
+  install(async () => null);
+  assert.ok(!nodes(chatView(S())).some((n) => n.key === "newchat"));
+  convStore.save("c1", { messages: [{ role: "user", text: "hi" }], suggests: [] });
+  assert.ok(nodes(chatView(S())).some((n) => n.key === "newchat" && n.confirm));
+});
+
+test("burbuja del bot con hora cuando hay at; sin at no", () => {
+  install(async () => null);
+  convStore.save("c1", { messages: [{ role: "bot", text: "a", at: 1234 }, { role: "bot", text: "b" }], suggests: [] });
+  const ts = nodes(chatView(S())).filter((n) => /^time-/.test(n.key || ""));
+  assert.equal(ts.length, 1);
+  assert.equal(ts[0].time, 1234);
+  assert.equal(ts[0].timeFormat, "relative");
+});
+
+test("copiar solo si cabe (≤500 caracteres y ≤6 líneas)", () => {
+  install(async () => null);
+  convStore.save("c1", { messages: [{ role: "bot", text: "corto" }, { role: "bot", text: "x".repeat(501) }, { role: "bot", text: "l\n".repeat(7) }], suggests: [] });
+  const copies = nodes(chatView(S())).filter((n) => /^copy-/.test(n.key || ""));
+  assert.deepEqual(copies.map((n) => n.key), ["copy-0"]);
+  assert.equal(copies[0].onPressed.go.copy.text, "corto");
+});
+
+test("compartir solo en celular, no en TV", () => {
+  install(async () => null);
+  convStore.save("c1", { messages: [{ role: "bot", text: "a" }], suggests: [] });
+  assert.ok(nodes(chatView(S())).some((n) => n.key === "share-0"));
+  assert.ok(!nodes(chatView(S(), { device: "tv" })).some((n) => /^share-/.test(n.key || "")));
+});
+
+test("encabezado: nombre solo en inmersivo", () => {
+  install(async () => null);
+  assert.ok(!nodes(chatView(S())).some((n) => n.key === "hd-name"));
+  assert.ok(nodes(chatView(S(), { caps: ["immersive"], insets: { top: 37 } })).some((n) => n.key === "hd-name"));
 });
 
 test("historial vive en storage, no en state", async () => {
@@ -95,12 +139,19 @@ test("reintentar quita la burbuja de error vieja (con éxito o con otro error)",
   install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "ya" } }] } : { data: { data: [] } }));
   convStore.save("c1", { messages: [{ role: "user", text: "hola" }, { role: "bot", text: "x", error: true, retry: "hola" }], suggests: [] });
   await runTurn(S(), "hola");
-  assert.deepEqual(convStore.load("c1").messages, [{ role: "user", text: "hola" }, { role: "bot", text: "ya" }]);
+  assert.deepEqual(convStore.load("c1").messages.map(({ at, ...m }) => m), [{ role: "user", text: "hola" }, { role: "bot", text: "ya" }]);
 });
 
-test("chat vacío muestra una invitación", () => {
+test("chat vacío: 4 tarjetas que mandan followup con pregunta completa", () => {
   install(async () => null);
   const list = nodes(chatView(S())).find((n) => n.key === "msgs");
   assert.equal(list.items.length, 0);
-  assert.equal(list.empty.textEn, "Ask me anything, or pick a template in Assistant.");
+  const cards = nodes(list.empty).filter((n) => n.type === "Card");
+  assert.equal(cards.length, 4);
+  for (const c of cards) {
+    assert.equal(c.onTap.event, "followup");
+    assert.equal(c.onTap.timeoutMs, 30000);
+    assert.ok(c.onTap.arg.length > 20 && !/\[/.test(c.onTap.arg));
+  }
+  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").textEn, "Hi, I'm ClaudIA");
 });

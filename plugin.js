@@ -74,6 +74,15 @@ async function suggest(secret, answerText, model) {
 // src/strings.js
 var isEs = () => !/^en/i.test(String(kino.lang || ""));
 
+// src/ui.js
+var LOGO = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-claudia/main/icon.png";
+var isImmersive = (ctx) => !!(ctx && Array.isArray(ctx.caps) && ctx.caps.includes("immersive"));
+var SIZES = [16, 24, 32, 40, 48, 64, 80, 96];
+var topSpace = (ctx, key2) => {
+  const t = ctx && ctx.insets && ctx.insets.top || 0;
+  return { type: "SizedBox", key: key2, h: SIZES.find((s) => s >= t) || 96 };
+};
+
 // src/welcome.js
 var KOFI = "https://ko-fi.com/xuperplugins";
 var CAFECITO = "https://cafecito.app/xuperpluginx";
@@ -136,9 +145,12 @@ function welcomeView(ctx) {
     { type: "ElevatedButton", key: "pwEnter", labelText: T.es.enter, labelTextEn: T.en.enter, onPressed: "pwEnter" },
     { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T.es.enterHint, textEn: T.en.enterHint }
   ];
+  const imm = isImmersive(ctx);
+  const logo = { type: "Image", key: "pwLogo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: tv ? 120 : 96, h: tv ? 120 : 96, radius: "large" };
   return {
     type: "Scaffold",
-    body: { type: "SingleChildScrollView", key: "welcome", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] }
+    ...imm ? { immersive: true } : {},
+    body: { type: "SingleChildScrollView", key: "welcome", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: [...imm ? [topSpace(ctx, "pwTop")] : [], logo, ...tv ? tvKids : children] }] }
   };
 }
 
@@ -228,53 +240,100 @@ function chunks(s) {
   if (cur || !out.length) out.push(cur);
   return out;
 }
-function chatView(state) {
-  const { messages, suggests } = convStore.load(state.convId);
-  const children = messages.map((m, i) => {
-    const mine = m.role === "user";
-    const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
-    const kids = [{ type: "Card", key: "bubble-" + i, variant: mine ? "filled" : "outlined", maxWidthFraction: 0.85, padding: 12, children: texts }];
-    if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, timeoutMs: 3e4 } });
-    return { type: "Column", key: "row-" + i, crossAxisAlignment: mine ? "end" : "start", padding: { x: 8, y: 4 }, children: kids };
-  });
-  if (messages.length && messages[messages.length - 1].role === "bot") {
-    suggests.forEach((s, i) => children.push({ type: "ListTile", key: "sg-" + i, title: s, onTap: { event: "followup", arg: s, timeoutMs: 3e4 } }));
+var SUGGEST_ES = ["Dame ideas de qu\xE9 cenar hoy, r\xE1pidas y con pocos ingredientes.", "Expl\xEDcame c\xF3mo funciona la inteligencia artificial, de forma sencilla.", "Escribe un poema corto sobre el mar.", "Ay\xFAdame a planear mi semana de forma organizada."];
+var SUGGEST_EN = ["Give me quick dinner ideas for tonight using few ingredients.", "Explain how artificial intelligence works in simple terms.", "Write a short poem about the sea.", "Help me plan my week in an organized way."];
+var CARDS = [["Qu\xE9 cenar hoy", "What to eat tonight", "heart"], ["C\xF3mo funciona la IA", "How AI works", "info"], ["Un poema corto", "A short poem", "edit"], ["Planear mi semana", "Plan my week", "calendar"]];
+var canCopy = (t) => t.length <= 500 && t.split("\n").length <= 6;
+function emptyView() {
+  const q = isEs() ? SUGGEST_ES : SUGGEST_EN;
+  return { type: "Column", key: "empty", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
+    { type: "Image", key: "empty-logo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: 96, h: 96, radius: "large" },
+    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: "Hola, soy ClaudIA", textEn: "Hi, I'm ClaudIA" },
+    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: "\xBFEn qu\xE9 te ayudo hoy?", textEn: "How can I help you today?" },
+    { type: "GridView", key: "empty-grid", columns: 2, gap: 8, children: CARDS.map(([es, en, icon], i) => ({ type: "Card", key: "start-" + i, variant: "outlined", padding: 12, onTap: { event: "followup", arg: q[i], timeoutMs: 3e4 }, children: [
+      { type: "Column", key: "start-c" + i, gap: 8, children: [
+        { type: "Icon", key: "start-i" + i, name: icon, color: "primary" },
+        { type: "Text", key: "start-t" + i, style: "p", bold: true, text: es, textEn: en }
+      ] }
+    ] })) }
+  ] };
+}
+function bubble(m, i, tv) {
+  const mine = m.role === "user";
+  const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
+  const card = {
+    type: "Card",
+    key: "bubble-" + i,
+    variant: "filled",
+    background: mine ? "primaryContainer" : "surfaceVariant",
+    radius: "large",
+    maxWidthFraction: 0.85,
+    padding: 12,
+    alignSelf: mine ? "end" : "start",
+    children: texts
+  };
+  const kids = [card];
+  if (m.at) kids.push({ type: "Text", key: "time-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "relative", alignSelf: mine ? "end" : "start" });
+  if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, timeoutMs: 3e4 } });
+  else if (!mine) {
+    const acts = [];
+    if (canCopy(m.text)) acts.push({ type: "IconButton", key: "copy-" + i, icon: "copy", labelText: "Copiar", labelTextEn: "Copy", tooltip: "Copiar", tooltipEn: "Copy", onPressed: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
+    if (!tv) acts.push({ type: "IconButton", key: "share-" + i, icon: "share", labelText: "Compartir", labelTextEn: "Share", tooltip: "Compartir como imagen", tooltipEn: "Share as image", onPressed: { event: "share", arg: String(i) } });
+    if (acts.length) kids.push({ type: "Row", key: "acts-" + i, children: acts });
   }
+  if (mine) return { type: "Column", key: "row-" + i, crossAxisAlignment: "end", padding: { x: 12, y: 4 }, children: kids };
+  return { type: "Row", key: "row-" + i, crossAxisAlignment: "start", gap: 8, padding: { x: 12, y: 4 }, children: [
+    { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 16, labelText: "ClaudIA" },
+    { type: "Column", key: "col-" + i, weight: 1, crossAxisAlignment: "start", children: kids }
+  ] };
+}
+function chatView(state, ctx = {}) {
+  const { messages, suggests } = convStore.load(state.convId);
+  const tv = ctx.device === "tv";
+  const imm = isImmersive(ctx);
+  const children = messages.map((m, i) => bubble(m, i, tv));
+  if (messages.length && messages[messages.length - 1].role === "bot") {
+    suggests.forEach((s, i) => children.push({ type: "Card", key: "sg-" + i, variant: "outlined", padding: 12, margin: { x: 12, y: 4 }, onTap: { event: "followup", arg: s, timeoutMs: 3e4 }, children: [
+      { type: "Row", key: "sg-r" + i, gap: 8, crossAxisAlignment: "center", children: [{ type: "Icon", key: "sg-i" + i, name: "magic", color: "primary" }, { type: "Text", key: "sg-t" + i, weight: 1, text: s }] }
+    ] }));
+  }
+  const head = [
+    { type: "CircleAvatar", key: "hd-av", image: LOGO, radius: 20, labelText: "ClaudIA" },
+    { type: "Column", key: "hd-col", weight: 1, crossAxisAlignment: "start", children: [
+      ...imm ? [{ type: "Text", key: "hd-name", style: "h5", bold: true, text: "ClaudIA" }] : [],
+      { type: "TextButton", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } }
+    ] },
+    ...messages.length ? [{ type: "IconButton", key: "newchat", icon: "refresh", labelText: "Nueva conversaci\xF3n", labelTextEn: "New chat", tooltip: "Nueva conversaci\xF3n", tooltipEn: "New chat", onPressed: { event: "newChat" }, confirm: "\xBFBorrar esta conversaci\xF3n?", confirmEn: "Delete this conversation?" }] : [],
+    ...imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []
+  ];
   return {
     type: "Scaffold",
     key: "chat",
     body: { type: "Column", key: "chat-col", children: [
-      { type: "Row", key: "top-row", children: [
-        { type: "DropdownButton", key: "model", flex: 1, value: state.model, options: MODEL_LABELS.map((l) => ({ value: l, label: l })), onChanged: "model" },
-        { type: "IconButton", key: "newchat", icon: "delete", labelText: "Nueva conversaci\xF3n", labelTextEn: "New chat", onPressed: { event: "newChat" }, confirm: "\xBFBorrar esta conversaci\xF3n?", confirmEn: "Delete this conversation?" }
-      ] },
-      {
-        type: "ListView",
-        key: "msgs",
-        flex: 1,
-        stickToBottom: true,
-        items: children,
-        empty: {
-          type: "Text",
-          key: "empty",
-          style: "p",
-          color: "muted",
-          textAlign: "center",
-          padding: 24,
-          text: "Preg\xFAntame lo que quieras, o elige una plantilla en Asistente.",
-          textEn: "Ask me anything, or pick a template in Assistant."
-        }
-      },
+      ...imm ? [topSpace(ctx, "hd-top")] : [],
+      { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: head },
+      { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
+      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items: children, empty: emptyView() },
       { type: "Row", key: "input-row", padding: 8, children: [
-        { type: "TextField", key: "msg", flex: 1, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: { event: "send", timeoutMs: 3e4 } },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "send", timeoutMs: 3e4 } }
+        {
+          type: "TextField",
+          key: "msg",
+          weight: 1,
+          hint: "Escribe un mensaje",
+          hintEn: "Type a message",
+          trailingIcon: "send",
+          trailingLabel: "Enviar",
+          trailingLabelEn: "Send",
+          onTrailingTap: { event: "send", timeoutMs: 3e4 },
+          onSubmitted: { event: "send", timeoutMs: 3e4 }
+        }
       ] }
     ] }
   };
 }
 async function onSend(state, text) {
   const d = convStore.load(state.convId);
-  d.messages.push({ role: "user", text });
+  d.messages.push({ role: "user", text, at: Date.now() });
   d.suggests = [];
   convStore.save(state.convId, d);
   return { state };
@@ -290,7 +349,7 @@ async function runTurn(state, text) {
     const { jwtSecret } = await getSecret();
     const model = MODELS[state.model];
     const reply = (await chat(jwtSecret, text, model, history.slice(-20))).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
-    d.messages.push({ role: "bot", text: reply });
+    d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(state.convId, d);
     if (Date.now() - t0 < 15e3) {
@@ -307,6 +366,7 @@ async function runTurn(state, text) {
       role: "bot",
       error: true,
       retry: text,
+      at: Date.now(),
       text: net ? "Sin conexi\xF3n. Revisa tu internet e int\xE9ntalo de nuevo." : "ClaudIA no est\xE1 disponible en este momento. Int\xE9ntalo de nuevo.",
       textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again."
     });
@@ -353,18 +413,17 @@ function pickPrompt(arg) {
   const p = m && CATEGORIES.find((c) => c.id === m[1])?.prompts[+m[2]];
   return p ? { text: p.text, textEn: p.textEn } : null;
 }
-function assistantView(state) {
-  const children = [];
+function assistantView(state, ctx = {}) {
+  const children = isImmersive(ctx) ? [topSpace(ctx, "as-top")] : [];
   for (const c of CATEGORIES) {
     children.push({ type: "Text", key: "cat-" + c.id, style: "h5", bold: true, padding: { x: 16, y: 8 }, ...twin(c.label, c.labelEn) });
-    c.prompts.forEach((p, i) => children.push({
-      type: "ListTile",
-      key: `pick-${c.id}-${i}`,
-      leading: { type: "Icon", key: `ic-${c.id}-${i}`, name: c.icon },
-      ...twin(p.title, p.titleEn, "title"),
-      onTap: "asPick",
-      arg: `${c.id}:${i}`
-    }));
+    children.push({ type: "GridView", key: "grid-" + c.id, columns: 2, gap: 8, padding: { x: 12 }, children: c.prompts.map((p, i) => ({ type: "Card", key: `pick-${c.id}-${i}`, variant: "outlined", padding: 12, onTap: { event: "asPick", arg: `${c.id}:${i}` }, children: [
+      { type: "Column", key: `pick-c-${c.id}-${i}`, gap: 4, children: [
+        { type: "Icon", key: `ic-${c.id}-${i}`, name: c.icon, color: "primary" },
+        { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 2, ...twin(p.title, p.titleEn) },
+        { type: "Text", key: `pp-${c.id}-${i}`, style: "caption", color: "muted", maxLines: 2, ...twin(p.text, p.textEn) }
+      ] }
+    ] })) });
   }
   return { type: "Scaffold", key: "assistant", body: { type: "SingleChildScrollView", key: "assistant-scroll", children } };
 }
@@ -384,10 +443,11 @@ async function screen({ state = {}, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
   const assistant = state.tab === "assistant";
-  const v = assistant ? assistantView(state) : chatView(state);
+  const v = assistant ? assistantView(state, ctx) : chatView(state, ctx);
   return {
     type: "Scaffold",
     key: "root",
+    ...isImmersive(ctx) ? { immersive: true } : {},
     body: v.body,
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
@@ -422,6 +482,8 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
         kino.storage.set("model", v);
       }
       return { state: init(state) };
+    case "share":
+      return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat":
       init(state);
       kino.storage.remove("conv:" + state.convId);

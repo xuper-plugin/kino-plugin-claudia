@@ -88,3 +88,20 @@ test("401 borra vaultSecret y muestra mensaje amable", async () => {
   assert.equal(m.has("vaultBlob"), false);
   assert.match(convOf(m).messages.at(-1).text, /no está disponible/);
 });
+
+test("Scaffold inmersivo solo con caps immersive", async () => {
+  install(async () => null);
+  const { screen } = await import("../src/plugin.js");
+  assert.equal((await screen({ state: {} })).immersive, undefined);
+  assert.equal((await screen({ state: {}, caps: ["x"] })).immersive, undefined);
+  assert.equal((await screen({ state: {}, caps: ["immersive"], insets: { top: 37 } })).immersive, true);
+  assert.equal((await screen({ state: { tab: "assistant" }, caps: ["immersive"] })).immersive, true);
+});
+
+test("evento model cambia el modelo; share responde la burbuja salvo en TV", async () => {
+  install(async () => null);
+  const { screenEvent } = await import("../src/plugin.js");
+  assert.equal((await screenEvent({ name: "model", arg: "DeepSeek AI", state: {} })).state.model, "DeepSeek AI");
+  assert.deepEqual((await screenEvent({ name: "share", arg: "3", state: {} })).share, { key: "bubble-3" });
+  assert.equal((await screenEvent({ name: "share", arg: "3", state: {}, device: "tv" })).share, undefined);
+});

@@ -1,5 +1,6 @@
 // ClaudIA's welcome: a voluntary invitation to support (Ko-fi or Cafecito). "Ingresar" stores kino.storage "supporter" = { at }.
 import { isEs } from "./strings.js";
+import { LOGO, isImmersive, topSpace } from "./ui.js";
 
 export const KOFI = "https://ko-fi.com/xuperplugins";
 export const CAFECITO = "https://cafecito.app/xuperpluginx";
@@ -49,6 +50,8 @@ export function welcomeView(ctx) {
     { type: "ElevatedButton", key: "pwEnter", labelText: T.es.enter, labelTextEn: T.en.enter, onPressed: "pwEnter" },
     { type: "Text", key: "pwEnterHint", style: "caption", color: "muted", textAlign: "center", text: T.es.enterHint, textEn: T.en.enterHint },
   ];
-  return { type: "Scaffold",
-    body: { type: "SingleChildScrollView", key: "welcome", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] } };
+  const imm = isImmersive(ctx);
+  const logo = { type: "Image", key: "pwLogo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: tv ? 120 : 96, h: tv ? 120 : 96, radius: "large" };
+  return { type: "Scaffold", ...(imm ? { immersive: true } : {}),
+    body: { type: "SingleChildScrollView", key: "welcome", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: [...(imm ? [topSpace(ctx, "pwTop")] : []), logo, ...(tv ? tvKids : children)] }] } };
 }

@@ -26,14 +26,20 @@ const conv = { messages: [{ role: "user", text: "hola" }, { role: "bot", text: "
   { role: "bot", text: "falló", textEn: "failed", error: true, retry: "otra" }, { role: "bot", text: "ok" }], suggests: ["¿Y ahora?"] };
 const sup = () => setup({ supporter: JSON.stringify({ at: 1 }), "conv:main": JSON.stringify(conv) });
 
-test("kit: chat con mensajes, sin avisos", () => {
-  const out = kit(sup(), ["screen"], ["--state", "{}"]);
-  assert.match(out, /msgs/);
-  assert.match(out, /buenas/);
-});
-test("kit: asistente", () => kit(sup(), ["screen"], ["--state", '{"tab":"assistant"}']));
-test("kit: bienvenida phone y tv", () => {
-  for (const d of ["phone", "tv"]) kit(setup({}), ["screen"], ["--context", JSON.stringify({ device: d })]);
+const IMM = JSON.stringify({ caps: ["immersive"], insets: { top: 37, bottom: 24, left: 0, right: 0 } });
+const CTX = [[], ["--context", IMM], ["--context", JSON.stringify({ device: "tv" })]];
+
+test("kit: chat con mensajes, vacío, asistente y bienvenida; phone inmersivo, sin caps y tv", () => {
+  for (const ctx of CTX) {
+    const out = kit(sup(), ["screen"], ["--state", "{}", ...ctx]);
+    assert.match(out, /msgs/);
+    assert.match(out, /buenas/);
+    kit(setup({ supporter: JSON.stringify({ at: 1 }) }), ["screen"], ["--state", "{}", ...ctx]);
+    kit(sup(), ["screen"], ["--state", '{"tab":"assistant"}', ...ctx]);
+    kit(setup({}), ["screen"], ctx);
+  }
+  assert.match(kit(sup(), ["screen"], ["--state", "{}", ...CTX[1]]), /"immersive": true/);
+  assert.doesNotMatch(kit(sup(), ["screen"], ["--state", "{}", ...CTX[0]]), /immersive/);
 });
 test("kit: eventos", () => {
   const d = sup();
@@ -41,5 +47,6 @@ test("kit: eventos", () => {
   kit(d, ["screenEvent", "tab", "assistant"]);
   kit(d, ["screenEvent", "model", "GPT-4o"]);
   kit(d, ["screenEvent", "asPick", "social:0"]);
+  kit(d, ["screenEvent", "share", "1"]);
   kit(d, ["screenEvent", "newChat"]);
 });
