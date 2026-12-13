@@ -7,7 +7,17 @@ Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://
 - **Dos motores:** las respuestas las escribe la IA principal de ClaudIA; Kilo (modelos gratis de Kino con herramientas reales) decide rápido qué buscar y responde si la principal falla. En Configuración → Motor auxiliar eliges Automático, Solo ClaudIA o Solo Kilo (aparece en un Kino con `kino.ai.tools`).
 - **Fichas reales:** mientras la respuesta se escribe, ClaudIA busca en paralelo en TMDB (con la llave de Kino) lo que corresponda: títulos concretos, recomendaciones por género o año, o tendencias de la semana.
 
+- **Dónde ver y reproducir:** cada tarjeta dice en qué plugin instalado está el título («En Latino») preguntando a los plugins que abren la puerta `catalog`. «Ver» abre la página del título en Kino con todas tus fuentes; en una serie que tiene un plugin, «Ep. 1» reproduce su primer capítulo ahí mismo (si ese plugin no lo tiene, Kino abre la serie en él).
 - **Enlaces que se reproducen:** pega en el chat el enlace de un video (por ejemplo de un servidor como ok.ru o streamtape) y ClaudIA muestra «Reproducir». Kino se lo entrega a [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), que encuentra el video, y lo reproduce. ClaudIA instala Kino Resolver junto con ella; si falta, la tarjeta ofrece instalarlo.
+
+## Qué trae
+
+- **Chat:** respuestas en vivo, sugerencias para seguir la conversación, Regenerar, Copiar y Compartir como imagen; el «+» de la barra abre una conversación nueva o el historial.
+- **Inicio:** preguntas por categoría (Qué ver, Películas, Series, Anime…), sugerencias y tus conversaciones recientes. La primera vez, en un teléfono, ClaudIA ofrece agregarse a la pantalla de inicio de Android (Kino pide la confirmación del lanzador).
+- **Asistente:** plantillas de preguntas listas por tema.
+- **Configuración:** el modelo, la respuesta en vivo, las tarjetas de películas, el motor auxiliar (Kilo), borrar todas las conversaciones y apoyar a ClaudIA.
+- **Permisos que pide:** su llave sellada en el vault de Kino (identidad), `storageLarge` para las conversaciones, la IA de Kino (`ai`, para Kilo) y `resolve` para reproducir enlaces. Se conecta solo a su servicio de IA; TMDB y Kilo los pone Kino.
+- **Necesita:** Kino 0.9.97 o más nuevo para el streaming y la llave automática; Kino 0.9.98 para Kilo con herramientas. En uno anterior funciona con la IA principal.
 
 ## Para otros plugins: la puerta `ai`
 
@@ -28,6 +38,14 @@ En tu `kino-plugin.json`:
 ```
 
 `claudia` es el alias con el que la llamas desde tu código; puedes poner otro. `recommends` hace que Kino ofrezca instalar ClaudIA si la persona no la tiene.
+
+**Para que ClaudIA se instale junto con tu plugin** (sin un segundo paso), ponla también en `bundles`:
+
+```json
+"bundles": ["xuper-plugin/kino-plugin-claudia"]
+```
+
+La pantalla de instalación de tu plugin dice entonces «También instala ClaudIA, de xuper-plugin, con estos permisos:» y un solo «Instalar» deja los dos. Desde Kino 0.9.98 vale para cualquier autor (antes, solo el mismo autor de GitHub) y también en las actualizaciones; en un Kino anterior, `recommends` y `go.installPlugin` siguen ofreciendo instalarla.
 
 ### 2. Llámala
 
@@ -144,7 +162,7 @@ for (const c of r.toolCalls) { /* ejecuta c.name con JSON.parse(c.arguments) y r
 - **Tiempo:** Kino corta cada llamada entre plugins a los 10 s. Para respuestas rápidas usa `GPT-4o mini` o `Gemini 2.0`, pide respuestas cortas (`maxTokens`) y evita `DeepSeek AI`, que es el más lento. `discover` y `recommend` ya usan el modelo rápido.
 - **Errores:** Kino solo le pasa al consumidor códigos genéricos (`provider_failed`, `timeout`, `rate_limited`, `provider_missing`, `bad_input`). Ten siempre un mensaje de respaldo.
 - **Primera vez:** ClaudIA necesita su llave del vault. Desde Kino 0.9.97 la valida sola al instalarse y la renueva automáticamente. En un Kino anterior, la persona tiene que abrir ClaudIA una vez antes de que la puerta responda.
-- **Streaming:** hoy la puerta responde con la llamada directa, con el texto completo de una vez. La respuesta en vivo para otros plugins necesita una función nueva de Kino, que está en camino.
+- **Streaming:** hoy la puerta responde con la llamada directa, con el texto completo de una vez. Kino 0.9.98 ya permite el texto en vivo entre plugins (`stream: { door }` en tu pantalla); ClaudIA lo ofrecerá con una llamada `askStream` cuando ese Kino esté publicado.
 - **Privacidad:** lo que mandas en `prompt`, `system` e `history` va al servicio de IA que usa ClaudIA. No mandes datos personales de la persona sin que ella lo sepa.
 
 ## Desarrollo
