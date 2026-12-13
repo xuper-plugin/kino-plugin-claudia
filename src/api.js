@@ -61,10 +61,16 @@ async function post(secret, path, body) {
 }
 
 // history: [{role:"user"|"bot"|"assistant"|"system", text}]; bot replies go back as "system".
-export async function chat(secret, prompt, model, history = []) {
+// opts opcional: { system, temperature, topP, json }; solo se manda lo definido.
+export async function chat(secret, prompt, model, history = [], opts = {}) {
   const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
+  if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
-  const json = await post(secret, "/api/v2/chatCustom", { max_tokens: 1250, messages, model });
+  const body = { max_tokens: 1250, messages, model };
+  if (opts.temperature !== undefined) body.temperature = opts.temperature;
+  if (opts.topP !== undefined) body.top_p = opts.topP;
+  if (opts.json) body.response_format = { type: "json_object" };
+  const json = await post(secret, "/api/v2/chatCustom", body);
   const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;

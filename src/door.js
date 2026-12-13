@@ -9,10 +9,15 @@ export async function proto_ai_ask(arg) {
   const label = arg.model === undefined || arg.model === null ? MODEL_LABELS[0] : arg.model;
   if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", "));
   const history = (arg.history || []).slice(-20).map((h) => ({ role: h.role, text: h.text }));
-  if (arg.system) history.unshift({ role: "system", text: arg.system });
+  const { temperature, topP, json } = arg;
+  const num = (v, max) => v === undefined || v === null || (typeof v === "number" && v >= 0 && v <= max);
+  if (!num(temperature, 2)) throw bad("temperature debe estar entre 0 y 2");
+  if (!num(topP, 1)) throw bad("topP debe estar entre 0 y 1");
   const { jwtSecret } = await getCachedSecret();
   let text;
-  try { text = await chat(jwtSecret, arg.prompt, MODELS[label], history); }
+  try { text = await chat(jwtSecret, arg.prompt, MODELS[label], history, {
+    system: arg.system, temperature: temperature ?? undefined, topP: topP ?? undefined, json: json === true,
+  }); }
   catch (e) { throw Object.assign(new Error("ClaudIA no pudo responder ahora."), { code: "unavailable" }); }
   return { text, model: label };
 }

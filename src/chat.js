@@ -167,6 +167,9 @@ function fail(state, text, e) {
   hide(state);
 }
 
+const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa.";
+const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. Reply in English, clearly and briefly, unless the person asks otherwise.";
+
 // The "reply" tic: one chat call; the pending turn always ends here, with the answer or a friendly error bubble.
 export async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) { delete state.pending; hide(state); return { state }; }
@@ -177,7 +180,7 @@ export async function runTurn(state, text = state.pending && state.pending.text)
     const last = history[history.length - 1];
     if (last && last.role === "user" && last.text === text) history.pop(); // chat() appends the prompt itself
     const { jwtSecret } = await getSecret();
-    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20))).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(state.convId, d);

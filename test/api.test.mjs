@@ -48,3 +48,16 @@ test("chat 400 -> error con code", async () => {
   kino.fetch = async () => ({ ok: false, status: 400, json: () => ({}) });
   await assert.rejects(() => chat("s", "hi", "gpt-4o", []), (e) => e.code === "bad_request");
 });
+
+test("chat con opts: system primero, temperature, top_p y response_format solo si vienen", async () => {
+  let sent;
+  kino.fetch = async (u, o) => { sent = JSON.parse(o.body); return { ok: true, status: 200, json: () => ({ choices: [{ message: { content: "x" } }] }) }; };
+  await chat("s", "hi", "gpt-4o", [{ role: "user", text: "a" }], { system: "sys", temperature: 0, topP: 0.5, json: true });
+  assert.deepEqual(sent.messages.map((m) => m.role), ["system", "user", "user"]);
+  assert.equal(sent.messages[0].content[0].text, "sys");
+  assert.equal(sent.temperature, 0);
+  assert.equal(sent.top_p, 0.5);
+  assert.deepEqual(sent.response_format, { type: "json_object" });
+  await chat("s", "hi", "gpt-4o");
+  assert.deepEqual(Object.keys(sent).sort(), ["max_tokens", "messages", "model"]);
+});

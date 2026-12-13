@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -33,7 +33,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "16454b5332b47eb2b14c5f43eee6c6879bb3382cc788f3024dd533612bf4a1313b4bf8e08578436a33c78b5a267bdb47d4fa494b313eb998ce25f727e28f0803"
+    "value": "baa7fa219e9daaf35967ad20bbb0b5ff9fc97e568b42afdb1817a52f6936e218692c40ae35b9124d3641947b56c67654dd6bc9b9ec1d0f9187114380929f6d00"
   },
   "secrets": {
     "constKey": {
@@ -50,6 +50,9 @@
           "in": {
             "prompt": "string",
             "system": "string?",
+            "temperature": "number?",
+            "topP": "number?",
+            "json": "boolean?",
             "model": "string?",
             "history": "History[]?"
           },

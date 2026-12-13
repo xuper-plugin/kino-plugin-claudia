@@ -57,10 +57,15 @@ async function post(secret, path, body) {
   if (!json) throw fail("bad_response", "begamob sin JSON");
   return json;
 }
-async function chat(secret, prompt, model, history = []) {
+async function chat(secret, prompt, model, history = [], opts = {}) {
   const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
+  if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
-  const json = await post(secret, "/api/v2/chatCustom", { max_tokens: 1250, messages, model });
+  const body = { max_tokens: 1250, messages, model };
+  if (opts.temperature !== void 0) body.temperature = opts.temperature;
+  if (opts.topP !== void 0) body.top_p = opts.topP;
+  if (opts.json) body.response_format = { type: "json_object" };
+  const json = await post(secret, "/api/v2/chatCustom", body);
   const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;
@@ -390,6 +395,8 @@ function fail2(state, text, e) {
   delete state.pending;
   hide(state);
 }
+var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa.";
+var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. Reply in English, clearly and briefly, unless the person asks otherwise.";
 async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) {
     delete state.pending;
@@ -403,7 +410,7 @@ async function runTurn(state, text = state.pending && state.pending.text) {
     const last = history[history.length - 1];
     if (last && last.role === "user" && last.text === text) history.pop();
     const { jwtSecret } = await getSecret();
-    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20))).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(state.convId, d);
@@ -488,11 +495,19 @@ async function proto_ai_ask(arg) {
   const label = arg.model === void 0 || arg.model === null ? MODEL_LABELS[0] : arg.model;
   if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", "));
   const history = (arg.history || []).slice(-20).map((h) => ({ role: h.role, text: h.text }));
-  if (arg.system) history.unshift({ role: "system", text: arg.system });
+  const { temperature, topP, json } = arg;
+  const num = (v, max) => v === void 0 || v === null || typeof v === "number" && v >= 0 && v <= max;
+  if (!num(temperature, 2)) throw bad("temperature debe estar entre 0 y 2");
+  if (!num(topP, 1)) throw bad("topP debe estar entre 0 y 1");
   const { jwtSecret } = await getCachedSecret();
   let text;
   try {
-    text = await chat(jwtSecret, arg.prompt, MODELS[label], history);
+    text = await chat(jwtSecret, arg.prompt, MODELS[label], history, {
+      system: arg.system,
+      temperature: temperature ?? void 0,
+      topP: topP ?? void 0,
+      json: json === true
+    });
   } catch (e) {
     throw Object.assign(new Error("ClaudIA no pudo responder ahora."), { code: "unavailable" });
   }

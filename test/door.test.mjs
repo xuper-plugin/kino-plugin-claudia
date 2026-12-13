@@ -45,3 +45,19 @@ test("sin caché: error 'Abre ClaudIA' sin vault ni fetch", async () => {
   await assert.rejects(() => proto_ai_ask({ prompt: "p" }), /Abre ClaudIA/);
   assert.equal(s.vault + s.fetch, 0);
 });
+test("pasa temperature, topP y json al cuerpo", async () => {
+  const s = setup();
+  await proto_ai_ask({ prompt: "p", system: "s", temperature: 0.2, topP: 0.9, json: true });
+  assert.equal(s.body.temperature, 0.2);
+  assert.equal(s.body.top_p, 0.9);
+  assert.deepEqual(s.body.response_format, { type: "json_object" });
+  assert.equal(s.body.messages[0].role, "system");
+  await proto_ai_ask({ prompt: "p" });
+  assert.equal(s.body.temperature, undefined);
+  assert.equal(s.body.response_format, undefined);
+});
+test("temperature/topP fuera de rango -> bad_input", async () => {
+  setup();
+  for (const a of [{ temperature: 2.1 }, { temperature: -1 }, { topP: 1.5 }, { topP: -0.1 }, { temperature: "x" }])
+    await assert.rejects(() => proto_ai_ask({ prompt: "p", ...a }), (e) => e.code === "bad_input");
+});

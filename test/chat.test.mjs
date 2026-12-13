@@ -214,3 +214,15 @@ test("chat vacío: 4 tarjetas que mandan followup con pregunta completa", () => 
   }
   assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").textEn, "Hi, I'm ClaudIA");
 });
+
+test("el system de ClaudIA según idioma llega a la petición", async () => {
+  for (const [lang, re] of [["es", /^Eres ClaudIA.*español/], ["en", /^You are ClaudIA.*English/]]) {
+    const sent = [];
+    install(async (url, o) => { sent.push(JSON.parse(o.body)); return ok({ choices: [{ message: { content: "r" } }] }); });
+    kino.lang = lang;
+    await runTurn(S(), "hola");
+    assert.equal(sent[0].messages[0].role, "system");
+    assert.match(sent[0].messages[0].content[0].text, re);
+  }
+  delete kino.lang;
+});
