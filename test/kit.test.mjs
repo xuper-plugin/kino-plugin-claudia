@@ -43,3 +43,20 @@ test("kit: eventos", () => {
   kit(d, ["screenEvent", "asPick", "social:0"]);
   kit(d, ["screenEvent", "newChat"]);
 });
+
+test("kit: consumidor llama a la puerta ai sin caché -> 'Abre ClaudIA'", () => {
+  const prov = setup({});
+  const cons = fs.mkdtempSync(path.join(os.tmpdir(), "claudia-cons-"));
+  fs.copyFileSync(path.join(root, "icon.png"), path.join(cons, "icon.png"));
+  fs.writeFileSync(path.join(cons, "kino-plugin.json"), JSON.stringify({
+    id: "consumer", name: "Consumer", version: "1.0.0", apiVersion: 37, entry: "plugin.js", icon: "icon.png", description: "x", author: "t",
+    capabilities: ["screen"], hosts: [], screen: { label: "C", labelEn: "C", icon: "magic", menuOpens: "screen" },
+    recommends: ["xuper-plugin/kino-plugin-claudia"],
+    consumes: { ia: { repo: "xuper-plugin/kino-plugin-claudia", door: "ai", calls: ["ask"] } },
+  }));
+  fs.writeFileSync(path.join(cons, "plugin.js"),
+    `export async function screenEvent(){ try { const r = await kino.plugins.call("ia","ask",{prompt:"hola"}); return {state:{r}}; } catch(e){ return {state:{err:String(e.code)+": "+e.message}}; } }\nexport function screen(){return {};}\n`);
+  const r = spawnSync(process.execPath, [run, "--provider", prov, cons, "screenEvent", "ev"], { encoding: "utf8" });
+  const out = (r.stdout || "") + (r.stderr || "");
+  assert.match(out, /Abre ClaudIA/);
+});

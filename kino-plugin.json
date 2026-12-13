@@ -33,5 +33,30 @@
       "use": "cipher-key",
       "encoding": "hex"
     }
+  },
+  "provides": {
+    "ai": {
+      "summary": "Respuestas de IA de ClaudIA",
+      "calls": {
+        "ask": {
+          "in": {
+            "prompt": "string",
+            "system": "string?",
+            "model": "string?",
+            "history": "History[]?"
+          },
+          "out": {
+            "text": "string",
+            "model": "string"
+          }
+        }
+      },
+      "types": {
+        "History": {
+          "role": "string",
+          "text": "string"
+        }
+      }
+    }
   }
 }

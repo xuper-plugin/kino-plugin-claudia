@@ -160,28 +160,41 @@ function decrypt(blob) {
   if (!o || typeof o.jwtSecret !== "string" || !o.jwtSecret) return null;
   return { jwtSecret: o.jwtSecret };
 }
-async function getSecret() {
+var MAX_MS = 7 * 24 * 60 * 60 * 1e3;
+function cached(maxAge) {
   try {
     const raw = kino.storage.get(KEY);
     const at = Number(kino.storage.get(AT_KEY) || 0);
-    if (raw && Date.now() - at < FRESH_MS) {
-      const blob2 = typeof raw === "string" ? JSON.parse(raw) : raw;
-      if (validBlob(blob2)) {
-        const c2 = decrypt(blob2);
-        if (c2) return c2;
-      }
-    }
+    if (!raw || Date.now() - at >= maxAge) return null;
+    const blob = typeof raw === "string" ? JSON.parse(raw) : raw;
+    return validBlob(blob) ? decrypt(blob) : null;
   } catch (e) {
+    return null;
   }
-  const blob = await kino.vault.get();
-  if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inv\xE1lido"), { code: "unavailable" });
-  const c = decrypt(blob);
-  if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+}
+async function getSecret() {
+  const fresh = cached(FRESH_MS);
+  if (fresh) return fresh;
   try {
-    kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }));
-    kino.storage.set(AT_KEY, String(Date.now()));
+    const blob = await kino.vault.get();
+    if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inv\xE1lido"), { code: "unavailable" });
+    const c = decrypt(blob);
+    if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+    try {
+      kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
+      kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
+    } catch (e) {
+    }
+    return c;
   } catch (e) {
+    const old = cached(MAX_MS);
+    if (old) return old;
+    throw e;
   }
+}
+async function getCachedSecret() {
+  const c = cached(MAX_MS);
+  if (!c) throw Object.assign(new Error("Abre ClaudIA una vez para activarla."), { code: "unavailable" });
   return c;
 }
 var clearSecret = () => {
@@ -369,6 +382,23 @@ function assistantView(state) {
   return { type: "Scaffold", key: "assistant", body: { type: "SingleChildScrollView", key: "assistant-scroll", children } };
 }
 
+// src/door.js
+var bad = (msg2) => Object.assign(new Error(msg2), { code: "bad_input" });
+async function proto_ai_ask(arg) {
+  const label = arg.model === void 0 || arg.model === null ? MODEL_LABELS[0] : arg.model;
+  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", "));
+  const history = (arg.history || []).slice(-20).map((h) => ({ role: h.role, text: h.text }));
+  if (arg.system) history.unshift({ role: "system", text: arg.system });
+  const { jwtSecret } = await getCachedSecret();
+  let text;
+  try {
+    text = await chat(jwtSecret, arg.prompt, MODELS[label], history);
+  } catch (e) {
+    throw Object.assign(new Error("ClaudIA no pudo responder ahora."), { code: "unavailable" });
+  }
+  return { text, model: label };
+}
+
 // src/plugin.js
 var savedModel = () => {
   const m = kino.storage.get("model");
@@ -453,6 +483,7 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   }
 }
 export {
+  proto_ai_ask,
   screen,
   screenEvent
 };
