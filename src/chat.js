@@ -2,9 +2,10 @@
 import { MODELS, MODEL_LABELS, chat, chatRequest, STREAM_URL, suggest } from "./api.js";
 import { getSecret, clearSecret } from "./vault.js";
 import { isEs } from "./strings.js";
-import { LOGO, isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
+import { LOGO, isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js";
 import { convStore } from "./convs.js";
 import { parseTitles, resolveCards } from "./cards.js";
+import { streamOn, cardsOn } from "./settings.js";
 
 export { convStore };
 
@@ -203,10 +204,14 @@ export function chatView(state, ctx = {}) {
       messages.length ? { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items } : emptyView(state.model),
       typingBubble(mine), // outside the list: it must exist while the list still draws its `empty`
       ...(messages.length ? [] : [startsStrip()]),
-      { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine || live, onPressed: SEND },
-      ] },
+      { type: "Column", key: "input-row", padding: { x: 12, y: 8 }, children: [inputBar("input", {
+        field: { type: "TextField", key: "msg", maxLength: 2000, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        send: SEND, loading: mine || live,
+        menu: [
+          { label: "Nueva conversación", labelEn: "New chat", icon: "add", onTap: { event: "newChat" } },
+          { label: "Conversaciones", labelEn: "Conversations", icon: "list", onTap: { event: "history" } },
+        ],
+      })] },
       ...bottomSpace(ctx, "in-bottom"),
     ] },
   };
@@ -244,7 +249,7 @@ export async function startTurn(state, text, push, ctx = {}) {
 }
 
 // Real streaming only with Kino's "stream" cap and a model whose chatStream works (Gemini and DeepSeek fail there).
-const canStream = (state, ctx) => Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
+const canStream = (state, ctx) => streamOn() && Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
 const system = () => (isEs() ? SYSTEM_ES : SYSTEM_EN);
 
 // The history sent with a prompt: no error bubbles, no 20+ tail, and without the prompt itself (the request appends it).
@@ -277,7 +282,7 @@ function saveReply(state, cid, d, raw, reveal) {
   convStore.save(cid, d);
   state.pending = null;
   state.needSuggest = cid;
-  state.needCards = titles.length ? cid : null;
+  state.needCards = titles.length && cardsOn() ? cid : null;
   const steps = reveal ? revealPlan(clean) : 0;
   if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
   hide(state);

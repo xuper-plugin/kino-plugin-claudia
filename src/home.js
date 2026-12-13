@@ -2,7 +2,7 @@
 import { MODEL_LABELS } from "./api.js";
 import { HOME_CATS } from "./assistant.js";
 import { listConvs } from "./convs.js";
-import { isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
+import { isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js";
 
 const RECENT = 4;
 const twin = (es, en) => ({ text: es, textEn: en });
@@ -35,10 +35,15 @@ export function homeView(state, ctx = {}) {
     ] },
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
     { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin("¿En qué te ayudo hoy?", "How can I help you today?") },
-    { type: "Row", key: "home-input", padding: { x: 12, y: 4 }, crossAxisAlignment: "center", gap: 8, children: [
-      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
-      { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 30000 } },
-    ] },
+    { type: "Column", key: "home-input", padding: { x: 12, y: 4 }, children: [inputBar("home-in", {
+      field: { type: "TextField", key: "homeMsg", maxLength: 2000, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
+      send: { event: "homeSend", timeoutMs: 30000 },
+      menu: [
+        { label: "Conversaciones", labelEn: "Conversations", icon: "list", onTap: { event: "history" } },
+        { label: "Ideas para preguntar", labelEn: "Prompt ideas", icon: "search", onTap: { event: "tab", arg: "assistant" } },
+        { label: "Configuración", labelEn: "Settings", icon: "settings", onTap: { event: "tab", arg: "settings" } },
+      ],
+    })] },
     { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => (
       { type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
         { type: "Row", key: "hc-r" + c.id, crossAxisAlignment: "center", gap: 8, children: [pic("hc-i" + c.id, c.icon, 32), { type: "Text", key: "hc-t" + c.id, style: "p", bold: true, text: c.label, textEn: c.labelEn }] },

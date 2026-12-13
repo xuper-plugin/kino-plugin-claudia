@@ -99,6 +99,45 @@ var bottomSpace = (ctx, key2) => {
   const b = ctx && ctx.insets && ctx.insets.bottom || 0;
   return isImmersive(ctx) && b > 0 ? [{ type: "SizedBox", key: key2, h: SIZES.find((s) => s >= b) || 96 }] : [];
 };
+var roundBtn = (key2, icon, es, en, onTap, loading = false) => ({
+  type: "Card",
+  key: key2,
+  radius: "full",
+  background: "surfaceVariant",
+  padding: 8,
+  onTap,
+  loading,
+  tooltip: es,
+  tooltipEn: en,
+  children: [{ type: "Icon", key: key2 + "-i", name: icon }]
+});
+var inputBar = (key2, { field, send, loading = false, menu = [] }) => ({ type: "Card", key: key2, variant: "outlined", radius: "full", background: "surface", padding: 4, children: [
+  { type: "Row", key: key2 + "-r", crossAxisAlignment: "center", gap: 4, children: [
+    roundBtn(key2 + "-plus", "add", "M\xE1s opciones", "More options", { ui: [{ open: key2 + "-menu" }] }),
+    { ...field, weight: 1, radius: "full", background: "surface", border: { width: 0 } },
+    roundBtn(key2 + "-send", "send", "Enviar", "Send", send, loading),
+    { type: "PopupMenuButton", key: key2 + "-menu", anchor: key2 + "-plus", items: menu }
+  ] }
+] });
+var TABS = [
+  { key: "chat", icon: "magic", es: "Chat", en: "Chat" },
+  { key: "assistant", icon: "list", es: "Asistente", en: "Assistant" },
+  { key: "settings", icon: "settings", es: "Configuraci\xF3n", en: "Settings" }
+];
+var tabBar = (tab, ctx) => ({ type: "Column", key: "tabbar", children: [
+  { type: "Row", key: "tabbar-r", justify: "spaceAround", padding: { x: 16, y: 8 }, children: TABS.map((t) => ({
+    type: "Card",
+    key: "tab-" + t.key,
+    radius: "full",
+    padding: { x: 24, y: 8 },
+    onTap: { event: "tab", arg: t.key },
+    tooltip: t.es,
+    tooltipEn: t.en,
+    ...tab === t.key ? { background: "surfaceVariant" } : { variant: "outlined", border: { width: 0 } },
+    children: [{ type: "Icon", key: "tab-i-" + t.key, name: t.icon, ...tab === t.key ? {} : { color: "muted" } }]
+  })) },
+  ...bottomSpace(ctx, "tab-bottom")
+] });
 
 // src/welcome.js
 var KOFI = "https://ko-fi.com/xuperplugins";
@@ -299,6 +338,11 @@ function listConvs() {
   migrate();
   return index().sort((a, b) => b.updatedAt - a.updatedAt);
 }
+function clearConvs() {
+  for (const e of index()) kino.storage.remove(key(e.id));
+  kino.storage.remove(key("main"));
+  kino.storage.remove(IDX);
+}
 
 // src/cards.js
 var MAX_TITLES = 6;
@@ -374,6 +418,65 @@ async function resolveCards(titles) {
   const all = await Promise.all(titles.map((t) => within(one(t), 12e3)));
   const seen = /* @__PURE__ */ new Set();
   return all.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb));
+}
+
+// src/settings.js
+var twin = (es, en) => ({ text: es, textEn: en });
+var streamOn = () => kino.storage.get("set:stream") !== "off";
+var cardsOn = () => kino.storage.get("set:cards") !== "off";
+var setFlag = (name, on) => on ? kino.storage.remove("set:" + name) : kino.storage.set("set:" + name, "off");
+var group = (key2, es, en, children) => ({ type: "Card", key: key2, variant: "filled", radius: "large", padding: 16, children: [
+  { type: "Column", key: key2 + "-c", gap: 12, children: [{ type: "Text", key: key2 + "-t", style: "h5", bold: true, ...twin(es, en) }, ...children] }
+] });
+function settingsView(state, ctx = {}) {
+  const children = [
+    ...isImmersive(ctx) ? [topSpace(ctx, "set-top")] : [],
+    { type: "Text", key: "set-h", style: "h3", bold: true, padding: { x: 4, y: 8 }, ...twin("Configuraci\xF3n", "Settings") },
+    group("set-model", "Modelo", "Model", [
+      { type: "RadioGroup", key: "setModel", value: state.model, onChanged: { event: "model" }, options: MODEL_LABELS.map((l) => ({ value: l, label: l })) }
+    ]),
+    group("set-reply", "Respuestas", "Replies", [
+      {
+        type: "Switch",
+        key: "setStream",
+        value: streamOn(),
+        labelText: "Respuesta en vivo",
+        labelTextEn: "Live replies",
+        hintText: "Con GPT-4o y GPT-4o mini ves la respuesta mientras llega.",
+        hintTextEn: "With GPT-4o and GPT-4o mini you see the reply as it arrives.",
+        onChanged: { event: "setStream" }
+      },
+      {
+        type: "Switch",
+        key: "setCards",
+        value: cardsOn(),
+        labelText: "Tarjetas de pel\xEDculas",
+        labelTextEn: "Movie cards",
+        hintText: "Muestra p\xF3ster, a\xF1o y nota de lo que recomienda.",
+        hintTextEn: "Shows poster, year and rating of what it recommends.",
+        onChanged: { event: "setCards" }
+      }
+    ]),
+    group("set-data", "Datos", "Data", [
+      { type: "Button", variant: "secondary", key: "set-del", icon: "delete", labelText: "Borrar todas las conversaciones", labelTextEn: "Delete all conversations", onPressed: { ui: [{ open: "set-del-dlg" }] } },
+      {
+        type: "AlertDialog",
+        key: "set-del-dlg",
+        title: "\xBFBorrar todas las conversaciones?",
+        titleEn: "Delete all conversations?",
+        children: [{ type: "Text", key: "set-del-t", ...twin("No se puede deshacer.", "This can't be undone.") }],
+        buttons: [{ label: "Cancelar", labelEn: "Cancel" }, { label: "Borrar", labelEn: "Delete", event: "delAll", variant: "primary" }]
+      }
+    ]),
+    group("set-support", "Apoyar ClaudIA", "Support ClaudIA", [
+      { type: "Text", key: "set-sup-t", color: "muted", ...twin("Si ClaudIA te sirve, con lo que quieras nos ayudas a mantenerla viva.", "If ClaudIA helps you, anything you give keeps it alive.") },
+      { type: "Row", key: "set-sup-r", gap: 8, wrap: true, children: [
+        { type: "Button", variant: "secondary", key: "set-kofi", labelText: "\u2615 Ko-fi", onPressed: { go: { url: { href: KOFI } } } },
+        { type: "Button", variant: "secondary", key: "set-cafecito", labelText: "\u2615 Cafecito", onPressed: { go: { url: { href: CAFECITO } } } }
+      ] }
+    ])
+  ];
+  return { body: { type: "SingleChildScrollView", key: "set-scroll", children: [{ type: "Column", key: "set-col", gap: 12, padding: { x: 12, y: 8 }, children }] } };
 }
 
 // src/chat.js
@@ -564,10 +667,15 @@ function chatView(state, ctx = {}) {
       typingBubble(mine),
       // outside the list: it must exist while the list still draws its `empty`
       ...messages.length ? [] : [startsStrip()],
-      { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine || live, onPressed: SEND }
-      ] },
+      { type: "Column", key: "input-row", padding: { x: 12, y: 8 }, children: [inputBar("input", {
+        field: { type: "TextField", key: "msg", maxLength: 2e3, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        send: SEND,
+        loading: mine || live,
+        menu: [
+          { label: "Nueva conversaci\xF3n", labelEn: "New chat", icon: "add", onTap: { event: "newChat" } },
+          { label: "Conversaciones", labelEn: "Conversations", icon: "list", onTap: { event: "history" } }
+        ]
+      })] },
       ...bottomSpace(ctx, "in-bottom")
     ] }
   };
@@ -601,7 +709,7 @@ async function startTurn(state, text, push, ctx = {}) {
   }
   return { state };
 }
-var canStream = (state, ctx) => Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
+var canStream = (state, ctx) => streamOn() && Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
 var system = () => isEs() ? SYSTEM_ES : SYSTEM_EN;
 function historyFor(cid, text) {
   const history = convStore.load(cid).messages.filter((m) => !m.error);
@@ -629,7 +737,7 @@ function saveReply(state, cid, d, raw, reveal) {
   convStore.save(cid, d);
   state.pending = null;
   state.needSuggest = cid;
-  state.needCards = titles.length ? cid : null;
+  state.needCards = titles.length && cardsOn() ? cid : null;
   const steps = reveal ? revealPlan(clean) : 0;
   if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
   hide(state);
@@ -760,7 +868,7 @@ var CATEGORIES = [
   ] }
 ];
 var HOME_CATS = CATEGORIES.slice(0, 6);
-var twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
+var twin2 = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 function pickPrompt(arg) {
   const m = /^([a-z]+):(\d+)$/.exec(String(arg ?? ""));
   const p = m && CATEGORIES.find((c) => c.id === m[1])?.prompts[+m[2]];
@@ -770,7 +878,7 @@ var catById = (id) => CATEGORIES.find((c) => c.id === id);
 var card = (c, i, p) => ({ type: "Card", key: `pick-${c.id}-${i}`, variant: "filled", radius: "large", padding: 12, onTap: { event: "asPick", arg: `${c.id}:${i}` }, children: [
   { type: "Column", key: `pick-c-${c.id}-${i}`, gap: 8, children: [
     pic(`ic-${c.id}-${i}`, c.icon, 40, { alignSelf: "start" }),
-    { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 3, ...twin(p.title, p.titleEn) }
+    { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 3, ...twin2(p.title, p.titleEn) }
   ] }
 ] });
 var grid = (c, n) => ({ type: "GridView", key: "grid-" + c.id, columns: 2, gap: 8, padding: { x: 12 }, children: c.prompts.slice(0, n).map((p, i) => card(c, i, p)) });
@@ -780,7 +888,7 @@ function catView(id, ctx = {}) {
     ...isImmersive(ctx) ? [topSpace(ctx, "cat-top")] : [],
     { type: "Row", key: "cat-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
       { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
-      { type: "Text", key: "cat-title", style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
+      { type: "Text", key: "cat-title", style: "h5", bold: true, weight: 1, ...twin2(c.label, c.labelEn) },
       ...isImmersive(ctx) ? [{ type: "SizedBox", key: "cat-close", w: 48 }] : []
     ] },
     { type: "SingleChildScrollView", key: "cat-scroll", weight: 1, children: [grid(c, 99)] },
@@ -794,7 +902,7 @@ function assistantView(state, ctx = {}) {
   children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] }] });
   for (const c of CATEGORIES.filter((x) => f === "all" || x.id === f)) {
     children.push({ type: "Row", key: "head-" + c.id, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
-      { type: "Text", key: "cat-" + c.id, style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
+      { type: "Text", key: "cat-" + c.id, style: "h5", bold: true, weight: 1, ...twin2(c.label, c.labelEn) },
       ...f === "all" ? [{ type: "IconButton", key: "more-" + c.id, icon: "arrow_forward", labelText: "Ver " + c.label, labelTextEn: "See " + c.labelEn, onPressed: { event: "asFilter", arg: c.id } }] : []
     ] });
     children.push(grid(c, f === "all" ? 2 : 99));
@@ -804,7 +912,7 @@ function assistantView(state, ctx = {}) {
 
 // src/home.js
 var RECENT = 4;
-var twin2 = (es, en) => ({ text: es, textEn: en });
+var twin3 = (es, en) => ({ text: es, textEn: en });
 var convCard = (e, k) => ({ type: "Card", key: "rc-" + k, variant: "filled", radius: "large", padding: 12, onTap: { event: "openConv", arg: e.id }, children: [
   { type: "Column", key: "rc-c" + k, gap: 8, children: [
     pic("rc-i" + k, "recent", 32, { alignSelf: "start" }),
@@ -813,14 +921,14 @@ var convCard = (e, k) => ({ type: "Card", key: "rc-" + k, variant: "filled", rad
   ] }
 ] });
 var section = (key2, es, en, extra = []) => ({ type: "Row", key: key2, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
-  { type: "Text", key: key2 + "-t", style: "h5", bold: true, weight: 1, ...twin2(es, en) },
+  { type: "Text", key: key2 + "-t", style: "h5", bold: true, weight: 1, ...twin3(es, en) },
   ...extra
 ] });
 function homeView(state, ctx = {}) {
   const imm = isImmersive(ctx);
   const recents = listConvs();
   const tip = (k, cat, i, es, en) => ({ type: "Card", key: "tip-" + k, variant: "filled", radius: "large", padding: 12, onTap: { event: "asPick", arg: `${cat}:${i}` }, children: [
-    { type: "Column", key: "tip-c" + k, gap: 8, children: [pic("tip-i" + k, "cat-" + cat, 40, { alignSelf: "start" }), { type: "Text", key: "tip-t" + k, style: "p", bold: true, maxLines: 2, ...twin2(es, en) }] }
+    { type: "Column", key: "tip-c" + k, gap: 8, children: [pic("tip-i" + k, "cat-" + cat, 40, { alignSelf: "start" }), { type: "Text", key: "tip-t" + k, style: "p", bold: true, maxLines: 2, ...twin3(es, en) }] }
   ] });
   const children = [
     ...imm ? [topSpace(ctx, "home-top")] : [],
@@ -831,11 +939,16 @@ function homeView(state, ctx = {}) {
       ...imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []
     ] },
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
-    { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin2("\xBFEn qu\xE9 te ayudo hoy?", "How can I help you today?") },
-    { type: "Row", key: "home-input", padding: { x: 12, y: 4 }, crossAxisAlignment: "center", gap: 8, children: [
-      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
-      { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 3e4 } }
-    ] },
+    { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin3("\xBFEn qu\xE9 te ayudo hoy?", "How can I help you today?") },
+    { type: "Column", key: "home-input", padding: { x: 12, y: 4 }, children: [inputBar("home-in", {
+      field: { type: "TextField", key: "homeMsg", maxLength: 2e3, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
+      send: { event: "homeSend", timeoutMs: 3e4 },
+      menu: [
+        { label: "Conversaciones", labelEn: "Conversations", icon: "list", onTap: { event: "history" } },
+        { label: "Ideas para preguntar", labelEn: "Prompt ideas", icon: "search", onTap: { event: "tab", arg: "assistant" } },
+        { label: "Configuraci\xF3n", labelEn: "Settings", icon: "settings", onTap: { event: "tab", arg: "settings" } }
+      ]
+    })] },
     { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => ({ type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
       { type: "Row", key: "hc-r" + c.id, crossAxisAlignment: "center", gap: 8, children: [pic("hc-i" + c.id, c.icon, 32), { type: "Text", key: "hc-t" + c.id, style: "p", bold: true, text: c.label, textEn: c.labelEn }] }
     ] })) }] },
@@ -857,7 +970,7 @@ function historyView(ctx = {}) {
     ...imm ? [topSpace(ctx, "hist-top")] : [],
     { type: "Row", key: "hist-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
       { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
-      { type: "Text", key: "hist-title", style: "h5", bold: true, weight: 1, ...twin2("Conversaciones", "Conversations") },
+      { type: "Text", key: "hist-title", style: "h5", bold: true, weight: 1, ...twin3("Conversaciones", "Conversations") },
       ...imm ? [{ type: "SizedBox", key: "hist-close", w: 48 }] : []
     ] },
     { type: "SingleChildScrollView", key: "hist-scroll", weight: 1, children: [
@@ -908,20 +1021,16 @@ async function screen({ state = {}, route, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
   const name = route && route.name || "main";
-  const assistant = state.tab === "assistant";
+  const tab = TABS.some((t) => t.key === state.tab) ? state.tab : "chat";
   const sub = name === "chat" || name === "cat" || name === "history";
-  const v = name === "chat" ? chatView(state, ctx) : name === "cat" ? catView(route.params && route.params.id, ctx) : name === "history" ? historyView(ctx) : assistant ? assistantView(state, ctx) : homeView(state, ctx);
+  const v = name === "chat" ? chatView(state, ctx) : name === "cat" ? catView(route.params && route.params.id, ctx) : name === "history" ? historyView(ctx) : tab === "assistant" ? assistantView(state, ctx) : tab === "settings" ? settingsView(state, ctx) : homeView(state, ctx);
   return {
     type: "Scaffold",
     key: "root",
     ...isImmersive(ctx) ? { immersive: true } : {},
-    body: v.body,
+    body: sub ? v.body : { type: "Column", key: "main-col", children: [{ ...v.body, weight: 1 }, tabBar(tab, ctx)] },
     ...Array.isArray(ctx.caps) && ctx.caps.includes("lifecycle") ? { lifecycle: { show: "lcShow", close: "lcClose" } } : {},
-    ...everyOf(state) ? { every: everyOf(state) } : {},
-    ...sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
-      { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
-      { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" }
-    ] } }
+    ...everyOf(state) ? { every: everyOf(state) } : {}
   };
 }
 var draftKey = (id) => "draft:" + id;
@@ -941,8 +1050,18 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
     case "pwCafecito":
       return { go: { url: CAFECITO } };
     case "tab":
-      state.tab = v === "assistant" ? "assistant" : "chat";
+      state.tab = TABS.some((t) => t.key === v) ? v : "chat";
       return { state: init(state) };
+    case "setStream":
+    case "setCards":
+      setFlag(name === "setStream" ? "stream" : "cards", v === true || v === "true");
+      return { state: init(state) };
+    case "delAll":
+      init(state);
+      clearConvs();
+      fresh(state);
+      state.inputs = { ...state.inputs, msg: "", homeMsg: "" };
+      return { state };
     case "back":
       return { state, route: { pop: true } };
     case "history":

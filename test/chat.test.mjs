@@ -55,9 +55,9 @@ test("chatView dibuja una burbuja por mensaje y el menú de 4 modelos", () => {
   assert.ok(ns.some((n) => n.key === "sg-0" && n.type === "Card"));
   const tf = ns.find((n) => n.key === "msg" && n.type === "TextField");
   assert.equal(tf.trailingIcon, undefined);
-  const send = ns.find((n) => n.key === "send");
-  assert.equal(send.onPressed.event, "send");
-  assert.equal(send.labelText, "Enviar");
+  const send = ns.find((n) => n.key === "input-send");
+  assert.equal(send.onTap.event, "send");
+  assert.equal(send.tooltip, "Enviar");
   assert.ok(!send.loading);
   assert.ok(ns.find((n) => n.key === "typing").hidden);
 });
@@ -122,9 +122,9 @@ test("startTurn deja pendiente sin llamar a chat; árbol con every, loading y ty
   assert.deepEqual(state.pending, { text: "hola", convId: "c1" });
   assert.deepEqual(everyOf(state), { ms: 1000, event: "reply" });
   const ns = nodes(chatView(state));
-  assert.equal(ns.find((n) => n.key === "send").loading, true);
+  assert.equal(ns.find((n) => n.key === "input-send").loading, true);
   assert.ok(!ns.find((n) => n.key === "typing").hidden);
-  assert.deepEqual(ns.find((n) => n.key === "send").onPressed.ui, [{ show: "typing" }]);
+  assert.deepEqual(ns.find((n) => n.key === "input-send").onTap.ui, [{ show: "typing" }]);
 });
 
 test("tic reply guarda la respuesta, quita pendiente y oculta typing; luego suggest con idioma", async () => {

@@ -45,3 +45,10 @@ export function listConvs() {
   migrate();
   return index().sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+/** Every conversation and the index, gone (Configuración's "Borrar conversaciones"). */
+export function clearConvs() {
+  for (const e of index()) kino.storage.remove(key(e.id));
+  kino.storage.remove(key("main"));
+  kino.storage.remove(IDX);
+}

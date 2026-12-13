@@ -69,7 +69,7 @@ test("Home: recientes en cuadrícula de 2 columnas con Ver más; abrir una conve
   assert.equal(grid.children[0].onTap.arg, "c5");
   assert.ok(ns.some((n) => n.key === "rec-more" && n.onPressed.event === "history"));
   assert.equal(ns.filter((n) => n.onTap && n.onTap.event === "openCat").length, 6);
-  assert.ok(ns.some((n) => n.key === "homeMsg" && n.maxLength > 0) && tree.bottomNavigationBar);
+  assert.ok(ns.some((n) => n.key === "homeMsg" && n.maxLength > 0) && ns.some((n) => n.key === "tabbar"));
   const out = await screenEvent({ name: "openConv", arg: "c2", state: {} });
   assert.equal(out.state.convId, "c2");
   assert.deepEqual(out.route, { push: "chat", params: { id: "c2" } });
@@ -130,11 +130,11 @@ test("pendiente atado a su conversación: en B no hay «escribiendo…» ni load
   assert.deepEqual(state.pending, { text: "otra A", convId: "A" });
   const view = async (st) => nodes(await screen({ state: st, route: { name: "chat", params: {} } }));
   let ns = await view(state);
-  assert.ok(!ns.find((n) => n.key === "typing").hidden && ns.find((n) => n.key === "send").loading);
+  assert.ok(!ns.find((n) => n.key === "typing").hidden && ns.find((n) => n.key === "input-send").loading);
   ({ state } = await screenEvent({ name: "openConv", arg: "B", state }));
   assert.equal(state.convId, "B");
   ns = await view(state);
-  assert.ok(ns.find((n) => n.key === "typing").hidden && !ns.find((n) => n.key === "send").loading);
+  assert.ok(ns.find((n) => n.key === "typing").hidden && !ns.find((n) => n.key === "input-send").loading);
   ({ state } = await screenEvent({ name: "reply", state }));
   assert.deepEqual(convStore.load("A").messages.map((x) => x.text), ["preguntaA", "resA", "otra A", "para A"]);
   assert.deepEqual(convStore.load("B").messages.map((x) => x.text), ["preguntaB", "resB"]);

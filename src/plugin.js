@@ -2,10 +2,11 @@ import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
 import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards, streamDone } from "./chat.js";
 import { homeView, historyView } from "./home.js";
-import { listConvs, newId } from "./convs.js";
+import { listConvs, newId, clearConvs } from "./convs.js";
+import { settingsView, setFlag } from "./settings.js";
 import { assistantView, catView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
-import { isImmersive } from "./ui.js";
+import { isImmersive, tabBar, TABS } from "./ui.js";
 
 const savedModel = () => { const m = kino.storage.get("model"); return MODEL_LABELS.includes(m) ? m : null; };
 const init = (state) => { state.model = state.model || savedModel() || MODEL_LABELS[0]; state.convId = state.convId || newId(); state.tab = state.tab || "chat"; return state; };
@@ -15,19 +16,15 @@ export async function screen({ state = {}, route, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
   const name = (route && route.name) || "main";
-  const assistant = state.tab === "assistant";
+  const tab = TABS.some((t) => t.key === state.tab) ? state.tab : "chat";
   const sub = name === "chat" || name === "cat" || name === "history";
   const v = name === "chat" ? chatView(state, ctx) : name === "cat" ? catView(route.params && route.params.id, ctx) : name === "history" ? historyView(ctx)
-    : assistant ? assistantView(state, ctx) : homeView(state, ctx);
+    : tab === "assistant" ? assistantView(state, ctx) : tab === "settings" ? settingsView(state, ctx) : homeView(state, ctx);
   return {
     type: "Scaffold", key: "root", ...(isImmersive(ctx) ? { immersive: true } : {}),
-    body: v.body,
+    body: sub ? v.body : { type: "Column", key: "main-col", children: [{ ...v.body, weight: 1 }, tabBar(tab, ctx)] },
     ...(Array.isArray(ctx.caps) && ctx.caps.includes("lifecycle") ? { lifecycle: { show: "lcShow", close: "lcClose" } } : {}),
     ...(everyOf(state) ? { every: everyOf(state) } : {}),
-    ...(sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
-      { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
-      { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" },
-    ] } }),
   };
 }
 
@@ -40,7 +37,9 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "pwEnter": enter(); state.tab = "chat"; return { state: init(state) };
     case "pwKofi": return { go: { url: KOFI } };
     case "pwCafecito": return { go: { url: CAFECITO } };
-    case "tab": state.tab = v === "assistant" ? "assistant" : "chat"; return { state: init(state) };
+    case "tab": state.tab = TABS.some((t) => t.key === v) ? v : "chat"; return { state: init(state) };
+    case "setStream": case "setCards": setFlag(name === "setStream" ? "stream" : "cards", v === true || v === "true"); return { state: init(state) };
+    case "delAll": init(state); clearConvs(); fresh(state); state.inputs = { ...state.inputs, msg: "", homeMsg: "" }; return { state };
     case "back": return { state, route: { pop: true } };
     case "history": return { state: init(state), route: { push: "history" } };
     case "openCat": return { state: init(state), route: { push: "cat", params: { id: String(v) } } };

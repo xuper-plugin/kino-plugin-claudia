@@ -45,6 +45,7 @@ test("kit: Home, chat vacío, chat con mensajes y pendiente, categoría, histori
     kit(sup(), ["screen"], ["--state", "{}", ...withCtx(ctx, route("history"))]);
     kit(sup(), ["screen"], ["--state", '{"tab":"assistant"}', ...ctx]);
     kit(sup(), ["screen"], ["--state", '{"tab":"assistant","filter":"series"}', ...ctx]);
+    assert.match(kit(sup(), ["screen"], ["--state", '{"tab":"settings"}', ...ctx]), /setModel/);
     kit(setup({}), ["screen"], ctx);
   }
   assert.match(kit(sup(), ["screen"], ["--state", "{}", ...CTX[1]]), /"immersive": true/);
@@ -54,6 +55,10 @@ test("kit: eventos", () => {
   const d = sup();
   kit(setup({}), ["screenEvent", "pwEnter"], ["--state", "{}"]);
   kit(d, ["screenEvent", "tab", "assistant"]);
+  kit(d, ["screenEvent", "tab", "settings"]);
+  kit(d, ["screenEvent", "setCards", "false"]);
+  kit(d, ["screenEvent", "setStream", "true"]);
+  kit(d, ["screenEvent", "delAll"]);
   kit(d, ["screenEvent", "asFilter", "anime"]);
   kit(d, ["screenEvent", "model", "GPT-4o"]);
   kit(d, ["screenEvent", "asPick", "watch:0"]);

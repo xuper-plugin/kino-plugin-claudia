@@ -26,12 +26,12 @@ test("sin supporter: bienvenida con pwEnter", async () => {
   delete globalThis.__realSupporter;
 });
 
-test("tras pwEnter: chat con NavigationBar; send deja la respuesta del bot", async () => {
+test("tras pwEnter: chat con su barra de pestañas (chat, asistente, configuración); send deja la respuesta del bot", async () => {
   install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "hola!" } }] } : { data: { data: [] } }));
   const { screen, screenEvent } = await import("../src/plugin.js");
   let { state } = await screenEvent({ name: "pwEnter", state: {} });
   const ns = nodes(await screen({ state }));
-  assert.ok(ns.some((n) => n.type === "NavigationBar"));
+  assert.ok(ns.some((n) => n.key === "tab-settings"));
   ({ state } = await screenEvent({ name: "send", value: "hi", state }));
   ({ state } = await screenEvent({ name: "reply", state }));
   const texts = nodes(await screen({ state, route: CHAT })).filter((n) => n.type === "Text").map((n) => n.text);
