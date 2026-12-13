@@ -26,7 +26,7 @@ const homeInvite = () => ({ type: "Card", key: "home-pin", variant: "filled", ba
         { type: "Text", key: "home-pin-s", style: "caption", color: "muted", ...twin("Ábrela de un toque, sin buscarla en Kino.", "Open it with one tap, without looking for it in Kino.") },
       ] },
     ] },
-    { type: "Row", key: "home-pin-b", justify: "end", gap: 8, children: [
+    { type: "Row", key: "home-pin-b", fill: true, justify: "end", gap: 8, children: [
       { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: "homeNo" } },
       { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: "homeYes" } },
     ] },

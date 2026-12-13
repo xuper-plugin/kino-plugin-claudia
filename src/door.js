@@ -1,23 +1,114 @@
-// Puerta `ai` del protocolo entre plugins: otros plugins le preguntan a ClaudIA. No hay vault aquí (solo en llamadas de la persona):
-// se usa el secreto cacheado. Kino solo pasa al consumidor "provider_failed" genérico; los textos de abajo quedan en el log.
+// Door `ai` of Kino's plugin protocol: other plugins use ClaudIA as their AI. No vault here (only in the person's calls): the
+// cached secret is used. Kino hands the consumer only generic codes (provider_failed...); the messages below stay in the log.
+// Kino cuts every call between plugins at 10 s, so the searches here use the fast model and skip the plugin labels.
 import { chat, MODELS, MODEL_LABELS } from "./api.js";
 import { getCachedSecret } from "./vault.js";
+import { planTool, toolCards, parseTool } from "./tools.js";
+import { cardFrom, within } from "./cards.js";
+import { isEs } from "./strings.js";
 
-const bad = (msg) => Object.assign(new Error(msg), { code: "bad_input" });
+const fail = (code, msg) => Object.assign(new Error(msg), { code });
+const bad = (msg) => fail("bad_input", msg);
+const FAST = "GPT-4o mini";
 
+// What each model is good for (the door's `models` call). `stream`: live replies in ClaudIA's own chat.
+const MODEL_INFO = {
+  "Gemini 2.0": { stream: false, speed: "rápido", note: "Bueno para conversar y resumir." },
+  "GPT-4o": { stream: true, speed: "medio", note: "El más capaz: sigue mejor las instrucciones y los formatos." },
+  "GPT-4o mini": { stream: true, speed: "rápido", note: "Liviano: respuestas cortas, clasificar, extraer datos." },
+  "DeepSeek AI": { stream: false, speed: "lento", note: "Razona bien, pero puede pasarse de los 10 s de una llamada entre plugins." },
+};
+
+export function proto_ai_models() {
+  return { models: MODEL_LABELS.map((name, i) => ({ name, id: MODELS[name], default: i === 0, ...MODEL_INFO[name] })), default: MODEL_LABELS[0] };
+}
+
+const modelOf = (m) => {
+  const label = m === undefined || m === null ? MODEL_LABELS[0] : m;
+  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", ") + " (o pide la llamada models)");
+  return label;
+};
+const inRange = (v, min, max) => v === undefined || v === null || (typeof v === "number" && v >= min && v <= max);
+const history = (h) => (h || []).slice(-20).map((x) => ({ role: x.role, text: x.text }));
+
+// The common options of ask and askJson, checked: Kino already checked the types, ClaudIA checks the ranges.
+function options(arg) {
+  const { temperature, topP, maxTokens, language } = arg;
+  if (!inRange(temperature, 0, 2)) throw bad("temperature debe estar entre 0 y 2");
+  if (!inRange(topP, 0, 1)) throw bad("topP debe estar entre 0 y 1");
+  if (!inRange(maxTokens, 16, 2000) || (maxTokens != null && !Number.isInteger(maxTokens))) throw bad("maxTokens debe ser un entero entre 16 y 2000");
+  if (language != null && !/^[a-z]{2}$/i.test(language)) throw bad("language es un código de dos letras, como es o en");
+  const lang = language ? `Responde en el idioma con código ${language.toLowerCase()}.` : "";
+  const plain = arg.plain ? "Escribe texto plano, sin markdown." : "";
+  const system = [arg.system, lang, plain].filter(Boolean).join("\n") || undefined;
+  return { system, temperature: temperature ?? undefined, topP: topP ?? undefined, maxTokens: maxTokens ?? undefined };
+}
+
+const secret = async () => (await getCachedSecret()).jwtSecret; // its own error says "Abre ClaudIA una vez"
+async function call(prompt, label, hist, opts) {
+  const key = await secret();
+  try { return await chat(key, prompt, MODELS[label], hist, opts); } catch (e) { throw fail("unavailable", "ClaudIA no pudo responder ahora."); }
+}
+
+/** `ask`: one answer, with the model and the options the consumer picked. */
 export async function proto_ai_ask(arg) {
-  const label = arg.model === undefined || arg.model === null ? MODEL_LABELS[0] : arg.model;
-  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", "));
-  const history = (arg.history || []).slice(-20).map((h) => ({ role: h.role, text: h.text }));
-  const { temperature, topP, json } = arg;
-  const num = (v, max) => v === undefined || v === null || (typeof v === "number" && v >= 0 && v <= max);
-  if (!num(temperature, 2)) throw bad("temperature debe estar entre 0 y 2");
-  if (!num(topP, 1)) throw bad("topP debe estar entre 0 y 1");
-  const { jwtSecret } = await getCachedSecret();
-  let text;
-  try { text = await chat(jwtSecret, arg.prompt, MODELS[label], history, {
-    system: arg.system, temperature: temperature ?? undefined, topP: topP ?? undefined, json: json === true,
-  }); }
-  catch (e) { throw Object.assign(new Error("ClaudIA no pudo responder ahora."), { code: "unavailable" }); }
+  const label = modelOf(arg.model);
+  const opts = options(arg);
+  const text = await call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true });
   return { text, model: label };
+}
+
+const jsonText = (t) => { const s = String(t).trim().replace(/^```(?:json)?\s*|\s*```$/g, ""); JSON.parse(s); return s; };
+
+/** `askJson`: a JSON answer (as text, already checked to parse), shaped by `schema` when given; one retry if it does not parse. */
+export async function proto_ai_askJson(arg) {
+  const label = modelOf(arg.model ?? FAST);
+  const opts = options(arg);
+  const shape = arg.schema ? `Responde SOLO con un objeto JSON válido con esta forma: ${arg.schema}` : "Responde SOLO con un objeto JSON válido.";
+  const sys = [opts.system, shape].filter(Boolean).join("\n");
+  for (let i = 0; i < 2; i++) {
+    const text = await call(arg.prompt, label, history(arg.history), { ...opts, system: sys, json: true });
+    try { return { json: jsonText(text), model: label }; } catch (e) { /* once more */ }
+  }
+  throw fail("unavailable", "El modelo no devolvió un JSON válido.");
+}
+
+const count = (n, def) => {
+  if (!inRange(n, 1, 20) || (n != null && !Number.isInteger(n))) throw bad("count debe ser un entero entre 1 y 20");
+  return n ?? def;
+};
+const title = (c, reason) => ({ tmdb: c.tmdb, kind: c.kind, title: c.title, ...(c.year ? { year: c.year } : {}), ...(c.poster ? { poster: c.poster } : {}),
+  ...(c.rating ? { rating: c.rating } : {}), ...(c.overview ? { overview: c.overview } : {}), ...(reason ? { reason: String(reason).slice(0, 160) } : {}) });
+
+/** `discover`: a request in words ("comedias de los 90 para ver en familia", "lo más visto esta semana") as real TMDB titles. */
+export async function proto_ai_discover(arg) {
+  const n = count(arg.count, 8);
+  const query = String(arg.query || "").trim();
+  if (!query) throw bad("query no puede estar vacío");
+  const tool = (await planTool(await secret(), query)) || parseTool(`[[TMDB_BUSCAR: ${query.slice(0, 100)}]]`);
+  const items = (await toolCards(tool, { labels: false })).slice(0, n).map((c) => title(c));
+  return { items, search: tool.tool };
+}
+
+/** `recommend`: titles like the ones the person watched (and `query`, if given), each with its TMDB card and a short reason. */
+export async function proto_ai_recommend(arg) {
+  const n = count(arg.count, 6);
+  const seen = (arg.watched || []).slice(0, 30).map((w) => `${w.title}${w.year ? ` (${w.year})` : ""}`).join("; ");
+  if (!seen && !arg.query) throw bad("pasa watched (lo que vio) o query");
+  const kind = arg.kind === "series" ? "series" : arg.kind === "movie" ? "películas" : "películas o series";
+  const prompt = `${seen ? `La persona vio: ${seen}.` : ""} ${arg.query ? `Pide: ${arg.query}.` : ""} Recomienda ${n} ${kind} que no estén en esa lista.`;
+  const schema = '{"items":[{"title":"título conocido","year":2020,"kind":"movie o series","reason":"por qué, en una frase corta"}]}';
+  const { json } = await proto_ai_askJson({ prompt, schema, system: isEs() ? "Eres experta en cine y series. Las razones van en español." : "You are a movie and series expert. Reasons in English." });
+  const picks = ((JSON.parse(json) || {}).items || []).slice(0, n);
+  const language = isEs() ? "es-ES" : "en-US";
+  const one = async (p) => {
+    try {
+      const t = { q: String(p.title || "").slice(0, 100), ...(p.year ? { year: +p.year } : {}), ...(p.kind ? { kind: p.kind === "series" ? "tv" : "movie" } : {}) };
+      const c = t.q && cardFrom(await kino.tmdb("/search/multi", { query: t.q, language, include_adult: false, page: 1 }), t);
+      return c ? title(c, p.reason) : null;
+    } catch (e) { return null; }
+  };
+  const found = await Promise.all(picks.map((p) => within(one(p), 4000)));
+  const ids = new Set();
+  return { items: found.filter((c) => c && !ids.has(c.tmdb) && ids.add(c.tmdb)) };
 }

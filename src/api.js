@@ -68,7 +68,7 @@ export function chatRequest(secret, prompt, model, history = [], opts = {}) {
   const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
   if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
-  const body = { max_tokens: 1250, messages, model };
+  const body = { max_tokens: opts.maxTokens || 1250, messages, model };
   if (opts.temperature !== undefined) body.temperature = opts.temperature;
   if (opts.topP !== undefined) body.top_p = opts.topP;
   if (opts.json) body.response_format = { type: "json_object" };

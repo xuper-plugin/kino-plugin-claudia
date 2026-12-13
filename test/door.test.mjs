@@ -62,3 +62,77 @@ test("temperature/topP fuera de rango -> bad_input", async () => {
   for (const a of [{ temperature: 2.1 }, { temperature: -1 }, { topP: 1.5 }, { topP: -0.1 }, { temperature: "x" }])
     await assert.rejects(() => proto_ai_ask({ prompt: "p", ...a }), (e) => e.code === "bad_input");
 });
+
+import { proto_ai_models, proto_ai_askJson, proto_ai_discover, proto_ai_recommend } from "../src/door.js";
+import { spawnSync } from "node:child_process";
+
+// fetch answers in turn: each call to chatCustom takes the next reply.
+function replies(list, extra = {}) {
+  const seen = setup();
+  let i = 0;
+  globalThis.kino.fetch = async (url, o) => { seen.fetch++; seen.body = JSON.parse(o.body); return { ok: true, json: async () => ({ choices: [{ message: { content: list[Math.min(i++, list.length - 1)] } }] }) }; };
+  Object.assign(globalThis.kino, extra);
+  return seen;
+}
+const R = (id, title, year, kind = "movie") => ({ id, media_type: kind, ...(kind === "tv" ? { name: title, first_air_date: `${year}-01-01` } : { title, release_date: `${year}-01-01` }), vote_average: 7, poster_path: "/x.jpg" });
+
+test("models: los cuatro con su id, cuál responde por defecto y quién hace streaming", () => {
+  const { models, default: def } = proto_ai_models();
+  assert.equal(def, "Gemini 2.0");
+  assert.deepEqual(models.map((m) => [m.name, m.id, m.stream, m.default]), [["Gemini 2.0", "gemini-2.0-flash", false, true], ["GPT-4o", "gpt-4o", true, false], ["GPT-4o mini", "gpt-4o-mini", true, false], ["DeepSeek AI", "deepseek", false, false]]);
+});
+
+test("ask: maxTokens, language y plain llegan a la petición; fuera de rango -> bad_input", async () => {
+  const s = setup();
+  await proto_ai_ask({ prompt: "p", maxTokens: 300, language: "en", plain: true, system: "sé breve" });
+  assert.equal(s.body.max_tokens, 300);
+  assert.match(s.body.messages[0].content[0].text, /sé breve[\s\S]*código en[\s\S]*sin markdown/);
+  await assert.rejects(() => proto_ai_ask({ prompt: "p", maxTokens: 5000 }), (e) => e.code === "bad_input");
+  await assert.rejects(() => proto_ai_ask({ prompt: "p", language: "español" }), (e) => e.code === "bad_input");
+});
+
+test("askJson: devuelve JSON que parsea (quita ```), reintenta una vez y si no, unavailable", async () => {
+  let s = replies(['```json\n{"a":1}\n```']);
+  const out = await proto_ai_askJson({ prompt: "p", schema: '{"a":number}' });
+  assert.deepEqual(JSON.parse(out.json), { a: 1 });
+  assert.equal(out.model, "GPT-4o mini");
+  assert.deepEqual(s.body.response_format, { type: "json_object" });
+  assert.match(s.body.messages[0].content[0].text, /\{"a":number\}/);
+  s = replies(["no es json", '{"ok":true}']);
+  assert.equal((await proto_ai_askJson({ prompt: "p" })).json, '{"ok":true}');
+  assert.equal(s.fetch, 2);
+  replies(["nada", "tampoco"]);
+  await assert.rejects(() => proto_ai_askJson({ prompt: "p" }), (e) => e.code === "unavailable");
+});
+
+test("discover: el buscador elige la búsqueda y vuelven títulos de TMDB sin preguntar a otros plugins", async () => {
+  let asked = 0;
+  replies(["[[TMDB_TENDENCIAS: tipo=serie; periodo=semana]]"], {
+    tmdb: async (path) => (path === "/trending/tv/week" ? { results: [R(1, "Uno", 2025, "tv"), R(2, "Dos", 2024, "tv")] } : { results: [] }),
+    plugins: { callAll: async () => { asked++; return []; } },
+  });
+  const out = await proto_ai_discover({ query: "series de moda", count: 1 });
+  assert.equal(out.search, "tendencias");
+  assert.deepEqual(out.items, [{ tmdb: 1, kind: "series", title: "Uno", year: 2025, poster: "https://image.tmdb.org/t/p/w342/x.jpg", rating: 7 }]);
+  assert.equal(asked, 0);
+  await assert.rejects(() => proto_ai_discover({ query: "  " }), (e) => e.code === "bad_input");
+  await assert.rejects(() => proto_ai_discover({ query: "x", count: 50 }), (e) => e.code === "bad_input");
+});
+
+test("recommend: el modelo propone (JSON) y cada título se resuelve en TMDB con su razón; sin datos -> bad_input", async () => {
+  const s = replies(['{"items":[{"title":"Dune","year":2021,"kind":"movie","reason":"Ciencia ficción épica"},{"title":"Inexistente","year":1900}]}'], {
+    tmdb: async (_, p) => ({ results: p.query === "Dune" ? [R(438631, "Dune", 2021)] : [] }),
+  });
+  const out = await proto_ai_recommend({ watched: [{ title: "Interstellar", year: 2014 }], count: 2 });
+  assert.deepEqual(out.items.map((i) => [i.tmdb, i.title, i.reason]), [[438631, "Dune", "Ciencia ficción épica"]]);
+  assert.match(s.body.messages.at(-1).content[0].text, /Interstellar \(2014\)/);
+  await assert.rejects(() => proto_ai_recommend({}), (e) => e.code === "bad_input");
+});
+
+test("kit: Kino valida la respuesta de models contra el out declarado", () => {
+  const r = spawnSync(process.execPath, ["sdk/run.mjs", ".", "proto", "ai.models"], { encoding: "utf8" });
+  const out = (r.stdout || "") + (r.stderr || "");
+  assert.equal(r.status, 0, out);
+  assert.doesNotMatch(out, /bad_output|dropped/);
+  assert.match(out, /GPT-4o mini/);
+});

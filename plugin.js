@@ -10,12 +10,12 @@ var toUrl = (b64) => b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, 
 var strUrl = (s) => toUrl(
   kino.crypto.convert ? kino.crypto.convert(s, "utf8", "base64") : kino.crypto.base64Encode ? kino.crypto.base64Encode(s) : btoa(unescape(encodeURIComponent(s)))
 );
-function signJwt(secret, payload) {
+function signJwt(secret2, payload) {
   const input = strUrl('{"alg":"HS256","typ":"JWT"}') + "." + strUrl(JSON.stringify(payload));
-  return input + "." + toUrl(kino.crypto.hmac("sha256", secret, input, { outputEncoding: "base64" }));
+  return input + "." + toUrl(kino.crypto.hmac("sha256", secret2, input, { outputEncoding: "base64" }));
 }
-function mintJwt(secret, nowMs = Date.now()) {
-  return signJwt(secret, { iat: nowMs, exp: Math.floor(nowMs / 1e3) + 900, bundleId: BUNDLE, os: "Android", versionApp: VERSION });
+function mintJwt(secret2, nowMs = Date.now()) {
+  return signJwt(secret2, { iat: nowMs, exp: Math.floor(nowMs / 1e3) + 900, bundleId: BUNDLE, os: "Android", versionApp: VERSION });
 }
 function identity() {
   let id = null;
@@ -31,16 +31,16 @@ function identity() {
   return id;
 }
 var fail = (code, msg2) => typeof kino.error === "function" ? kino.error(code, msg2) : Object.assign(new Error(msg2), { code });
-function headers(secret) {
+function headers(secret2) {
   const { userId, deviceId } = identity();
   return {
     "user-header": `bundleId:${BUNDLE}/versionApp:${VERSION}/OS:Android/osVersion:31/userId:${userId}/deviceId:${deviceId}`,
-    authorization: "Bearer " + mintJwt(secret),
+    authorization: "Bearer " + mintJwt(secret2),
     "content-type": "application/json; charset=UTF-8"
   };
 }
 var msg = (role, text) => ({ content: [{ text, type: "text" }], role });
-async function post(secret, path, { headers: headers2, body }) {
+async function post(secret2, path, { headers: headers2, body }) {
   let res;
   try {
     res = await kino.fetch(BASE + path, { method: "POST", headers: headers2, body });
@@ -58,25 +58,25 @@ async function post(secret, path, { headers: headers2, body }) {
   return json;
 }
 var STREAM_URL = BASE + "/api/v2/chatStream";
-function chatRequest(secret, prompt, model, history = [], opts = {}) {
-  const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
+function chatRequest(secret2, prompt, model, history2 = [], opts = {}) {
+  const messages = history2.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
   if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
-  const body = { max_tokens: 1250, messages, model };
+  const body = { max_tokens: opts.maxTokens || 1250, messages, model };
   if (opts.temperature !== void 0) body.temperature = opts.temperature;
   if (opts.topP !== void 0) body.top_p = opts.topP;
   if (opts.json) body.response_format = { type: "json_object" };
-  return { headers: headers(secret), body: JSON.stringify(body) };
+  return { headers: headers(secret2), body: JSON.stringify(body) };
 }
-async function chat(secret, prompt, model, history = [], opts = {}) {
-  const json = await post(secret, "/api/v2/chatCustom", chatRequest(secret, prompt, model, history, opts));
+async function chat(secret2, prompt, model, history2 = [], opts = {}) {
+  const json = await post(secret2, "/api/v2/chatCustom", chatRequest(secret2, prompt, model, history2, opts));
   const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;
 }
-async function suggest(secret, answerText, model, lang = "es") {
+async function suggest(secret2, answerText, model, lang = "es") {
   const ask = lang === "en" ? "Write the suggested questions in English." : "Escribe las preguntas sugeridas en espa\xF1ol.";
-  const json = await post(secret, "/api/v1/suggestChatQuestion", { headers: headers(secret), body: JSON.stringify({ messages: [msg("system", ask), msg("assistant", answerText)], model }) });
+  const json = await post(secret2, "/api/v1/suggestChatQuestion", { headers: headers(secret2), body: JSON.stringify({ messages: [msg("system", ask), msg("assistant", answerText)], model }) });
   const list = json.data && json.data.data;
   return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
 }
@@ -510,9 +510,9 @@ function parseTool(text) {
   if (name === "TMDB_TENDENCIAS") return { tool: "tendencias", kind: kindOf(o.tipo || o.type || "", true), period: /dia|day|hoy/.test(o.periodo || o.period || "") ? "day" : "week" };
   return null;
 }
-async function planTool(secret, text, history = []) {
+async function planTool(secret2, text, history2 = []) {
   try {
-    return parseTool(await chat(secret, text, PLANNER_MODEL, history.slice(-6), { system: isEs() ? PLANNER_ES : PLANNER_EN, temperature: 0 }));
+    return parseTool(await chat(secret2, text, PLANNER_MODEL, history2.slice(-6), { system: isEs() ? PLANNER_ES : PLANNER_EN, temperature: 0 }));
   } catch (e) {
     return null;
   }
@@ -524,7 +524,7 @@ async function genreId(kind, name, language) {
   const g = list.find((x) => norm2(x.name) === want) || list.find((x) => norm2(x.name).includes(want) || want.includes(norm2(x.name)));
   return g ? g.id : null;
 }
-async function toolCards(t) {
+async function toolCards(t, { labels = true } = {}) {
   if (!t || typeof kino.tmdb !== "function") return [];
   const language = isEs() ? "es-ES" : "en-US";
   try {
@@ -554,7 +554,9 @@ async function toolCards(t) {
     } else if (t.tool === "tendencias") {
       cards = screenable(await kino.tmdb(`/trending/${t.kind}/${t.period}`, { language })).map((r) => toCard(r));
     }
-    return labelled(cards.filter(Boolean).slice(0, MAX_TOOL_CARDS));
+    const seen = /* @__PURE__ */ new Set();
+    const top = cards.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb)).slice(0, MAX_TOOL_CARDS);
+    return labels ? labelled(top) : top;
   } catch (e) {
     return [];
   }
@@ -804,10 +806,10 @@ async function startTurn(state, text, push, ctx = {}) {
 var canStream = (state, ctx) => streamOn() && Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
 var system = () => isEs() ? SYSTEM_ES : SYSTEM_EN;
 function historyFor(cid, text) {
-  const history = convStore.load(cid).messages.filter((m) => !m.error);
-  const last = history[history.length - 1];
-  if (last && last.role === "user" && last.text === text) history.pop();
-  return history.slice(-20);
+  const history2 = convStore.load(cid).messages.filter((m) => !m.error);
+  const last = history2[history2.length - 1];
+  if (last && last.role === "user" && last.text === text) history2.pop();
+  return history2.slice(-20);
 }
 function streamDone(state, arg = {}) {
   const live = state.live;
@@ -941,7 +943,7 @@ async function runCards(state) {
 }
 
 // src/assistant.js
-var P = (title, titleEn, text, textEn) => ({ title, titleEn, text, textEn });
+var P = (title2, titleEn, text, textEn) => ({ title: title2, titleEn, text, textEn });
 var CATEGORIES = [
   { id: "watch", label: "Qu\xE9 ver", labelEn: "What to watch", icon: "cat-watch", prompts: [
     P("Qu\xE9 ver esta noche", "What to watch tonight", "Recomi\xE9ndame 5 pel\xEDculas para ver esta noche. Antes preg\xFAntame qu\xE9 g\xE9nero me apetece y con qui\xE9n la voy a ver.", "Recommend 5 movies for tonight. First ask me what genre I feel like and who I'm watching with."),
@@ -1047,7 +1049,7 @@ var homeInvite = () => ({ type: "Card", key: "home-pin", variant: "filled", back
         { type: "Text", key: "home-pin-s", style: "caption", color: "muted", ...twin3("\xC1brela de un toque, sin buscarla en Kino.", "Open it with one tap, without looking for it in Kino.") }
       ] }
     ] },
-    { type: "Row", key: "home-pin-b", justify: "end", gap: 8, children: [
+    { type: "Row", key: "home-pin-b", fill: true, justify: "end", gap: 8, children: [
       { type: "TextButton", key: "home-pin-no", labelText: "Ahora no", labelTextEn: "Not now", onPressed: { event: "homeNo" } },
       { type: "Button", variant: "primary", key: "home-pin-yes", icon: "add", labelText: "Agregar", labelTextEn: "Add", onPressed: { event: "homeYes" } }
     ] }
@@ -1115,28 +1117,114 @@ function historyView(ctx = {}) {
 }
 
 // src/door.js
-var bad = (msg2) => Object.assign(new Error(msg2), { code: "bad_input" });
-async function proto_ai_ask(arg) {
-  const label = arg.model === void 0 || arg.model === null ? MODEL_LABELS[0] : arg.model;
-  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", "));
-  const history = (arg.history || []).slice(-20).map((h) => ({ role: h.role, text: h.text }));
-  const { temperature, topP, json } = arg;
-  const num = (v, max) => v === void 0 || v === null || typeof v === "number" && v >= 0 && v <= max;
-  if (!num(temperature, 2)) throw bad("temperature debe estar entre 0 y 2");
-  if (!num(topP, 1)) throw bad("topP debe estar entre 0 y 1");
-  const { jwtSecret } = await getCachedSecret();
-  let text;
+var fail3 = (code, msg2) => Object.assign(new Error(msg2), { code });
+var bad = (msg2) => fail3("bad_input", msg2);
+var FAST = "GPT-4o mini";
+var MODEL_INFO = {
+  "Gemini 2.0": { stream: false, speed: "r\xE1pido", note: "Bueno para conversar y resumir." },
+  "GPT-4o": { stream: true, speed: "medio", note: "El m\xE1s capaz: sigue mejor las instrucciones y los formatos." },
+  "GPT-4o mini": { stream: true, speed: "r\xE1pido", note: "Liviano: respuestas cortas, clasificar, extraer datos." },
+  "DeepSeek AI": { stream: false, speed: "lento", note: "Razona bien, pero puede pasarse de los 10 s de una llamada entre plugins." }
+};
+function proto_ai_models() {
+  return { models: MODEL_LABELS.map((name, i) => ({ name, id: MODELS[name], default: i === 0, ...MODEL_INFO[name] })), default: MODEL_LABELS[0] };
+}
+var modelOf = (m) => {
+  const label = m === void 0 || m === null ? MODEL_LABELS[0] : m;
+  if (!MODEL_LABELS.includes(label)) throw bad("Modelo no disponible. Usa: " + MODEL_LABELS.join(", ") + " (o pide la llamada models)");
+  return label;
+};
+var inRange = (v, min, max) => v === void 0 || v === null || typeof v === "number" && v >= min && v <= max;
+var history = (h) => (h || []).slice(-20).map((x) => ({ role: x.role, text: x.text }));
+function options(arg) {
+  const { temperature, topP, maxTokens, language } = arg;
+  if (!inRange(temperature, 0, 2)) throw bad("temperature debe estar entre 0 y 2");
+  if (!inRange(topP, 0, 1)) throw bad("topP debe estar entre 0 y 1");
+  if (!inRange(maxTokens, 16, 2e3) || maxTokens != null && !Number.isInteger(maxTokens)) throw bad("maxTokens debe ser un entero entre 16 y 2000");
+  if (language != null && !/^[a-z]{2}$/i.test(language)) throw bad("language es un c\xF3digo de dos letras, como es o en");
+  const lang = language ? `Responde en el idioma con c\xF3digo ${language.toLowerCase()}.` : "";
+  const plain = arg.plain ? "Escribe texto plano, sin markdown." : "";
+  const system2 = [arg.system, lang, plain].filter(Boolean).join("\n") || void 0;
+  return { system: system2, temperature: temperature ?? void 0, topP: topP ?? void 0, maxTokens: maxTokens ?? void 0 };
+}
+var secret = async () => (await getCachedSecret()).jwtSecret;
+async function call(prompt, label, hist, opts) {
+  const key2 = await secret();
   try {
-    text = await chat(jwtSecret, arg.prompt, MODELS[label], history, {
-      system: arg.system,
-      temperature: temperature ?? void 0,
-      topP: topP ?? void 0,
-      json: json === true
-    });
+    return await chat(key2, prompt, MODELS[label], hist, opts);
   } catch (e) {
-    throw Object.assign(new Error("ClaudIA no pudo responder ahora."), { code: "unavailable" });
+    throw fail3("unavailable", "ClaudIA no pudo responder ahora.");
   }
+}
+async function proto_ai_ask(arg) {
+  const label = modelOf(arg.model);
+  const opts = options(arg);
+  const text = await call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true });
   return { text, model: label };
+}
+var jsonText = (t) => {
+  const s = String(t).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
+  JSON.parse(s);
+  return s;
+};
+async function proto_ai_askJson(arg) {
+  const label = modelOf(arg.model ?? FAST);
+  const opts = options(arg);
+  const shape = arg.schema ? `Responde SOLO con un objeto JSON v\xE1lido con esta forma: ${arg.schema}` : "Responde SOLO con un objeto JSON v\xE1lido.";
+  const sys = [opts.system, shape].filter(Boolean).join("\n");
+  for (let i = 0; i < 2; i++) {
+    const text = await call(arg.prompt, label, history(arg.history), { ...opts, system: sys, json: true });
+    try {
+      return { json: jsonText(text), model: label };
+    } catch (e) {
+    }
+  }
+  throw fail3("unavailable", "El modelo no devolvi\xF3 un JSON v\xE1lido.");
+}
+var count = (n, def) => {
+  if (!inRange(n, 1, 20) || n != null && !Number.isInteger(n)) throw bad("count debe ser un entero entre 1 y 20");
+  return n ?? def;
+};
+var title = (c, reason) => ({
+  tmdb: c.tmdb,
+  kind: c.kind,
+  title: c.title,
+  ...c.year ? { year: c.year } : {},
+  ...c.poster ? { poster: c.poster } : {},
+  ...c.rating ? { rating: c.rating } : {},
+  ...c.overview ? { overview: c.overview } : {},
+  ...reason ? { reason: String(reason).slice(0, 160) } : {}
+});
+async function proto_ai_discover(arg) {
+  const n = count(arg.count, 8);
+  const query = String(arg.query || "").trim();
+  if (!query) throw bad("query no puede estar vac\xEDo");
+  const tool = await planTool(await secret(), query) || parseTool(`[[TMDB_BUSCAR: ${query.slice(0, 100)}]]`);
+  const items = (await toolCards(tool, { labels: false })).slice(0, n).map((c) => title(c));
+  return { items, search: tool.tool };
+}
+async function proto_ai_recommend(arg) {
+  const n = count(arg.count, 6);
+  const seen = (arg.watched || []).slice(0, 30).map((w) => `${w.title}${w.year ? ` (${w.year})` : ""}`).join("; ");
+  if (!seen && !arg.query) throw bad("pasa watched (lo que vio) o query");
+  const kind = arg.kind === "series" ? "series" : arg.kind === "movie" ? "pel\xEDculas" : "pel\xEDculas o series";
+  const prompt = `${seen ? `La persona vio: ${seen}.` : ""} ${arg.query ? `Pide: ${arg.query}.` : ""} Recomienda ${n} ${kind} que no est\xE9n en esa lista.`;
+  const schema = '{"items":[{"title":"t\xEDtulo conocido","year":2020,"kind":"movie o series","reason":"por qu\xE9, en una frase corta"}]}';
+  const { json } = await proto_ai_askJson({ prompt, schema, system: isEs() ? "Eres experta en cine y series. Las razones van en espa\xF1ol." : "You are a movie and series expert. Reasons in English." });
+  const picks = ((JSON.parse(json) || {}).items || []).slice(0, n);
+  const language = isEs() ? "es-ES" : "en-US";
+  const one = async (p) => {
+    try {
+      const t = { q: String(p.title || "").slice(0, 100), ...p.year ? { year: +p.year } : {}, ...p.kind ? { kind: p.kind === "series" ? "tv" : "movie" } : {} };
+      const c = t.q && cardFrom(await kino.tmdb("/search/multi", { query: t.q, language, include_adult: false, page: 1 }), t);
+      return c ? title(c, p.reason) : null;
+    } catch (e) {
+      return null;
+    }
+  };
+  const found = await Promise.all(picks.map((p) => within(one(p), 4e3)));
+  const ids = /* @__PURE__ */ new Set();
+  return { items: found.filter((c) => c && !ids.has(c.tmdb) && ids.add(c.tmdb)) };
 }
 
 // src/plugin.js
@@ -1319,6 +1407,10 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
 }
 export {
   proto_ai_ask,
+  proto_ai_askJson,
+  proto_ai_discover,
+  proto_ai_models,
+  proto_ai_recommend,
   screen,
   screenEvent
 };

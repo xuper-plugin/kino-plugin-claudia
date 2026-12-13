@@ -55,8 +55,11 @@ async function genreId(kind, name, language) {
   return g ? g.id : null;
 }
 
-/** Runs one search on TMDB and answers its cards (at most MAX_TOOL_CARDS, labelled with the person's plugins); never throws. */
-export async function toolCards(t) {
+/**
+ * Runs one search on TMDB and answers its cards (at most MAX_TOOL_CARDS); never throws. `labels` asks the person's plugins where
+ * to watch each one (off for the door: a call between plugins has 10 s, and that ask alone may take them).
+ */
+export async function toolCards(t, { labels = true } = {}) {
   if (!t || typeof kino.tmdb !== "function") return [];
   const language = isEs() ? "es-ES" : "en-US";
   try {
@@ -74,6 +77,8 @@ export async function toolCards(t) {
     } else if (t.tool === "tendencias") {
       cards = screenable(await kino.tmdb(`/trending/${t.kind}/${t.period}`, { language })).map((r) => toCard(r));
     }
-    return labelled(cards.filter(Boolean).slice(0, MAX_TOOL_CARDS));
+    const seen = new Set();
+    const top = cards.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb)).slice(0, MAX_TOOL_CARDS);
+    return labels ? labelled(top) : top;
   } catch (e) { return []; }
 }

@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -34,7 +34,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "f3d2b24c78e37374b5ba6c084ea52b9c0824ed7ca8edd90f64d59e416bf3873aa7e436caaa06bed3943790a420dcd5994b0fd6b04fb4335e341e7a4d717ad90c"
+    "value": "fd3ec87a106dea8b2a6bc54608ddcd3d7e4cb073b5c672c4a0bcb9569e45d38a94efddb9528753b15daf91ededcadbdb4591913a522141188a2df8b5730c6201"
   },
   "secrets": {
     "constKey": {
@@ -54,21 +54,69 @@
   },
   "provides": {
     "ai": {
-      "summary": "Respuestas de IA de ClaudIA",
+      "summary": "IA de ClaudIA para otros plugins: respuestas, JSON, títulos reales de TMDB y recomendaciones",
       "calls": {
+        "models": {
+          "out": {
+            "models": "Model[]",
+            "default": "string"
+          }
+        },
         "ask": {
           "in": {
             "prompt": "string",
             "system": "string?",
+            "model": "string?",
+            "history": "History[]?",
             "temperature": "number?",
             "topP": "number?",
-            "json": "boolean?",
-            "model": "string?",
-            "history": "History[]?"
+            "maxTokens": "number?",
+            "language": "string?",
+            "plain": "boolean?",
+            "json": "boolean?"
           },
           "out": {
             "text": "string",
             "model": "string"
+          }
+        },
+        "askJson": {
+          "in": {
+            "prompt": "string",
+            "system": "string?",
+            "model": "string?",
+            "history": "History[]?",
+            "temperature": "number?",
+            "topP": "number?",
+            "maxTokens": "number?",
+            "language": "string?",
+            "plain": "boolean?",
+            "schema": "string?"
+          },
+          "out": {
+            "json": "string",
+            "model": "string"
+          }
+        },
+        "discover": {
+          "in": {
+            "query": "string",
+            "count": "number?"
+          },
+          "out": {
+            "items": "Title[]",
+            "search": "string"
+          }
+        },
+        "recommend": {
+          "in": {
+            "watched": "Seen[]?",
+            "query": "string?",
+            "kind": "string?",
+            "count": "number?"
+          },
+          "out": {
+            "items": "Title[]"
           }
         }
       },
@@ -76,6 +124,29 @@
         "History": {
           "role": "string",
           "text": "string"
+        },
+        "Model": {
+          "name": "string",
+          "id": "string",
+          "default": "boolean",
+          "stream": "boolean",
+          "speed": "string",
+          "note": "string"
+        },
+        "Seen": {
+          "title": "string",
+          "year": "number?",
+          "kind": "string?"
+        },
+        "Title": {
+          "tmdb": "number",
+          "kind": "string",
+          "title": "string",
+          "year": "number?",
+          "poster": "string?",
+          "rating": "number?",
+          "overview": "string?",
+          "reason": "string?"
         }
       }
     }
