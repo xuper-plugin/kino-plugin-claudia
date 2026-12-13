@@ -7,6 +7,7 @@ import { settingsView, setFlag } from "./settings.js";
 import { assistantView, catView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
 import { isImmersive, tabBar, TABS } from "./ui.js";
+import { linkStream } from "./link.js";
 
 const savedModel = () => { const m = kino.storage.get("model"); return MODEL_LABELS.includes(m) ? m : null; };
 const init = (state) => { state.model = state.model || savedModel() || MODEL_LABELS[0]; state.convId = state.convId || newId(); state.tab = state.tab || "chat"; return state; };
@@ -93,3 +94,8 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
   }
 }
 export { proto_ai_ask, proto_ai_askJson, proto_ai_models, proto_ai_discover, proto_ai_recommend } from "./door.js";
+
+// A link pasted in the chat (go.play url:<link>): its page goes to the installed resolver as `embed`.
+export async function resolve(ref) { return linkStream(ref); }
+// Kino asks a plugin with resolve for search or home: ClaudIA adds no rows to Kino's Home (its place is its own screen).
+export async function home() { return []; }

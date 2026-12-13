@@ -6,6 +6,8 @@ Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://
 - **Modelos:** Gemini 2.0, GPT-4o, GPT-4o mini y DeepSeek AI. Con GPT-4o y GPT-4o mini la respuesta llega en vivo (streaming) en un Kino que lo soporte.
 - **Fichas reales:** mientras la respuesta se escribe, ClaudIA busca en paralelo en TMDB (con la llave de Kino) lo que corresponda: títulos concretos, recomendaciones por género o año, o tendencias de la semana.
 
+- **Enlaces que se reproducen:** pega en el chat el enlace de un video (por ejemplo de un servidor como ok.ru o streamtape) y ClaudIA muestra «Reproducir». Kino se lo entrega a [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), que encuentra el video, y lo reproduce. ClaudIA instala Kino Resolver junto con ella; si falta, la tarjeta ofrece instalarlo.
+
 ## Para otros plugins: la puerta `ai`
 
 ClaudIA abre una puerta del protocolo entre plugins de Kino. Cualquier plugin puede pedirle una respuesta de IA sin manejar llaves ni servidores: Kino hace la llamada a través de ClaudIA y te devuelve el texto.

@@ -498,6 +498,48 @@ function settingsView(state, ctx = {}) {
   return { body: { type: "SingleChildScrollView", key: "set-scroll", children: [{ type: "Column", key: "set-col", gap: 12, padding: { x: 12, y: 8 }, children }] } };
 }
 
+// src/link.js
+var RESOLVER = "xuper-plugin/kino-plugin-kino-resolver";
+var URL_RE = /https?:\/\/[^\s<>"']{4,2000}/i;
+var REF = "url:";
+function pastedLink(text) {
+  const s = String(text || "").trim();
+  const m = URL_RE.exec(s);
+  if (!m) return null;
+  const url = m[0].replace(/[).,;!?]+$/, "");
+  return s.replace(m[0], "").trim().split(/\s+/).filter(Boolean).length <= 6 ? url : null;
+}
+var hostOf = (url) => (/^https?:\/\/([^/?#:]+)/i.exec(url) || [])[1] || "enlace";
+var idOf = (url) => {
+  let h = 0;
+  for (const c of url) h = h * 31 + c.codePointAt(0) >>> 0;
+  return "u" + h.toString(36);
+};
+function linkStream(ref) {
+  const url = String(ref || "").startsWith(REF) ? String(ref).slice(REF.length) : "";
+  if (!/^https?:\/\/[^\s]{4,2000}$/i.test(url)) throw Object.assign(new Error("Enlace no v\xE1lido"), { code: "not_found" });
+  return { url: "", embed: url, label: hostOf(url) };
+}
+function linkCard(url, i, installed) {
+  const missing = installed && installed[RESOLVER] === false;
+  const host = hostOf(url);
+  return { type: "Card", key: `ln-${i}`, variant: "filled", background: "surfaceVariant", radius: "large", padding: 16, fill: true, children: [
+    { type: "Column", key: `ln-c-${i}`, gap: 8, children: [
+      { type: "Text", key: `ln-h-${i}`, style: "p", bold: true, text: host },
+      { type: "Text", key: `ln-u-${i}`, style: "caption", color: "muted", maxLines: 2, text: url },
+      missing ? { type: "Button", key: `ln-b-${i}`, variant: "primary", icon: "download", labelText: "Instalar Kino Resolver", labelTextEn: "Install Kino Resolver", onPressed: { go: { installPlugin: { repo: RESOLVER } } } } : {
+        type: "Button",
+        key: `ln-b-${i}`,
+        variant: "primary",
+        icon: "play",
+        labelText: "Reproducir",
+        labelTextEn: "Play",
+        onPressed: { go: { play: { ref: REF + url, kind: "movie", id: idOf(url), title: host.slice(0, 200) } } }
+      }
+    ] }
+  ] };
+}
+
 // src/tools.js
 var MAX_TOOL_CARDS = 8;
 var PLANNER_MODEL = "gpt-4o-mini";
@@ -689,7 +731,7 @@ function movieCard(c, i, j) {
     ] }
   ] };
 }
-function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
+function botRow(m, i, { tv, last, busy, shown, cardsLoading, installed }) {
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : paragraphs(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
   const items = [];
   if (!m.error && canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
@@ -703,6 +745,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
     ...items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : [],
     { type: "Column", key: "bubble-" + i, gap: 8, animate: { duration: 300, curve: "ease" }, children: texts }
   ];
+  if (m.link) kids.push(linkCard(m.link, i, installed));
   if (!m.error && shown === m.text) {
     if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
     else if (cardsLoading) kids.push(cardStrip(m, i, true));
@@ -750,7 +793,8 @@ function chatView(state, ctx = {}) {
       last: i === messages.length - 1,
       busy,
       shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text,
-      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || searching && m.at >= state.needTools.at)
+      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || searching && m.at >= state.needTools.at),
+      installed: ctx.installed
     }));
   });
   if (live) items.push(liveBubble(tc && tc.cards, searching));
@@ -805,6 +849,15 @@ var hide = (state) => {
 };
 async function startTurn(state, text, push, ctx = {}) {
   if (push) await onSend(state, text);
+  const link = pastedLink(text);
+  if (link) {
+    const d = convStore.load(state.convId);
+    d.messages.push({ role: "bot", at: Date.now(), link, text: "Encontr\xE9 un enlace. T\xF3calo para reproducirlo: Kino Resolver busca el video.", textEn: "I found a link. Tap it to play: Kino Resolver finds the video." });
+    convStore.save(state.convId, d);
+    state.needTools = null;
+    hide(state);
+    return { state };
+  }
   try {
     const { jwtSecret } = await getSecret();
     state.needSuggest = false;
@@ -1426,12 +1479,20 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       return null;
   }
 }
+async function resolve(ref) {
+  return linkStream(ref);
+}
+async function home() {
+  return [];
+}
 export {
+  home,
   proto_ai_ask,
   proto_ai_askJson,
   proto_ai_discover,
   proto_ai_models,
   proto_ai_recommend,
+  resolve,
   screen,
   screenEvent
 };

@@ -6,6 +6,7 @@ import { LOGO, isImmersive, topSpace, bottomSpace, pic, inputBar } from "./ui.js
 import { convStore } from "./convs.js";
 import { parseTitles, resolveCards } from "./cards.js";
 import { streamOn, cardsOn } from "./settings.js";
+import { pastedLink, linkCard } from "./link.js";
 import { planTool, toolCards } from "./tools.js";
 
 export { convStore };
@@ -121,7 +122,7 @@ function movieCard(c, i, j) {
     ] };
 }
 
-function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
+function botRow(m, i, { tv, last, busy, shown, cardsLoading, installed }) {
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }]
     : paragraphs(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
   const items = [];
@@ -136,6 +137,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
     ...(items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : []),
     { type: "Column", key: "bubble-" + i, gap: 8, animate: { duration: 300, curve: "ease" }, children: texts },
   ];
+  if (m.link) kids.push(linkCard(m.link, i, installed));
   if (!m.error && shown === m.text) {
     if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
     else if (cardsLoading) kids.push(cardStrip(m, i, true));
@@ -186,7 +188,7 @@ export function chatView(state, ctx = {}) {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
     else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text,
-      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || (searching && m.at >= state.needTools.at)) }));
+      cardsLoading: i === messages.length - 1 && (state.needCards === state.convId || (searching && m.at >= state.needTools.at)), installed: ctx.installed }));
   });
   if (live) items.push(liveBubble(tc && tc.cards, searching));
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
@@ -239,6 +241,16 @@ const hide = (state) => { state.ui = { ...state.ui, hidden: { ...(state.ui && st
 // The person's event: warm the vault cache (ticks cannot read the vault), then leave the turn pending for the "reply" tic.
 export async function startTurn(state, text, push, ctx = {}) {
   if (push) await onSend(state, text);
+  // A pasted link is not a question: it gets its card (Kino Resolver plays it) and no AI call.
+  const link = pastedLink(text);
+  if (link) {
+    const d = convStore.load(state.convId);
+    d.messages.push({ role: "bot", at: Date.now(), link, text: "Encontré un enlace. Tócalo para reproducirlo: Kino Resolver busca el video.", textEn: "I found a link. Tap it to play: Kino Resolver finds the video." });
+    convStore.save(state.convId, d);
+    state.needTools = null;
+    hide(state);
+    return { state };
+  }
   try {
     const { jwtSecret } = await getSecret();
     state.needSuggest = false;
