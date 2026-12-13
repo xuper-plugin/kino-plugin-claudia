@@ -1,28 +1,36 @@
 import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
-import { chatView, startTurn, runTurn, runSuggest, everyOf } from "./chat.js";
-import { assistantView, pickPrompt } from "./assistant.js";
+import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen } from "./chat.js";
+import { homeView, historyView } from "./home.js";
+import { listConvs, newId } from "./convs.js";
+import { assistantView, catView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
 import { isImmersive } from "./ui.js";
 
 const savedModel = () => { const m = kino.storage.get("model"); return MODEL_LABELS.includes(m) ? m : null; };
-const init = (state) => { state.model = state.model || savedModel() || MODEL_LABELS[0]; state.convId = state.convId || "main"; state.tab = state.tab || "chat"; return state; };
+const init = (state) => { state.model = state.model || savedModel() || MODEL_LABELS[0]; state.convId = state.convId || newId(); state.tab = state.tab || "chat"; return state; };
+const openChat = (state) => ({ state, route: { push: "chat", params: { id: state.convId } } });
 
-export async function screen({ state = {}, ...ctx } = {}) {
+export async function screen({ state = {}, route, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
+  const name = (route && route.name) || "main";
   const assistant = state.tab === "assistant";
-  const v = assistant ? assistantView(state, ctx) : chatView(state, ctx);
+  const sub = name === "chat" || name === "cat" || name === "history";
+  const v = name === "chat" ? chatView(state, ctx) : name === "cat" ? catView(route.params && route.params.id, ctx) : name === "history" ? historyView(ctx)
+    : assistant ? assistantView(state, ctx) : homeView(state, ctx);
   return {
     type: "Scaffold", key: "root", ...(isImmersive(ctx) ? { immersive: true } : {}),
     body: v.body,
     ...(everyOf(state) ? { every: everyOf(state) } : {}),
-    bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
+    ...(sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
       { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" },
-    ] },
+    ] } }),
   };
 }
+
+const fresh = (state) => { state.convId = newId(); delete state.reveal; };
 
 export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   const v = arg ?? value;
@@ -31,11 +39,27 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "pwKofi": return { go: { url: KOFI } };
     case "pwCafecito": return { go: { url: CAFECITO } };
     case "tab": state.tab = v === "assistant" ? "assistant" : "chat"; return { state: init(state) };
+    case "back": return { state, route: { pop: true } };
+    case "history": return { state: init(state), route: { push: "history" } };
+    case "openCat": return { state: init(state), route: { push: "cat", params: { id: String(v) } } };
+    case "asFilter": state.filter = v === "all" || pickPrompt(v + ":0") ? v : "all"; return { state: init(state) };
+    case "openConv": init(state); if (listConvs().some((e) => e.id === v)) { state.convId = v; delete state.reveal; return openChat(state); } return { state };
     case "model": if (MODEL_LABELS.includes(v)) { state.model = v; kino.storage.set("model", v); } return { state: init(state) };
     case "share": return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
-    case "newChat": init(state); kino.storage.remove("conv:" + state.convId); return { state };
+    case "newChat": init(state); fresh(state); state.inputs = { ...state.inputs, msg: "" }; return { state };
     case "reply": try { return await runTurn(state); } catch (e) { delete state.pending; return { state }; }
+    case "reveal": return revealStep(state);
     case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
+    case "regen": init(state); return regen(state);
+    case "homeSend": {
+      init(state);
+      const text = String(value ?? state.inputs?.homeMsg ?? "").trim();
+      if (!text || state.pending) return { state };
+      fresh(state);
+      const out = await startTurn(state, text, true);
+      out.state.inputs = { ...state.inputs, homeMsg: "" };
+      return { ...out, route: { push: "chat", params: { id: state.convId } } };
+    }
     case "send": case "followup": case "retry": {
       init(state);
       const text = String(name === "send" ? value ?? state.inputs?.msg ?? "" : v ?? "").trim();
@@ -47,9 +71,11 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "asPick": {
       init(state);
       const p = pickPrompt(v);
+      if (!p) return { state };
+      fresh(state);
       state.tab = "chat";
-      if (p) state.inputs = { ...(state.inputs || {}), msg: isEs() ? p.text : p.textEn };
-      return { state };
+      state.inputs = { ...(state.inputs || {}), msg: isEs() ? p.text : p.textEn };
+      return openChat(state);
     }
     default: return null;
   }

@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -12,7 +12,8 @@
   "capabilities": [
     "screen",
     "vault",
-    "identity"
+    "identity",
+    "storageLarge"
   ],
   "hosts": [
     "chatapi.begamob.com"
@@ -33,7 +34,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "baa7fa219e9daaf35967ad20bbb0b5ff9fc97e568b42afdb1817a52f6936e218692c40ae35b9124d3641947b56c67654dd6bc9b9ec1d0f9187114380929f6d00"
+    "value": "0999db68d9f99c4b0c277e75e891924db119eacafc07a880393bf206865fd140bbf26a798d3e1e9511f1c5abde182a023b9c33c520c2b8cbc281f0fca2697104"
   },
   "secrets": {
     "constKey": {

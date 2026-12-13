@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_LABELS } from "../src/api.js";
-import { convStore, chatView, onSend, runTurn, runSuggest, startTurn, everyOf } from "../src/chat.js";
+import { convStore, chatView, onSend, runTurn, runSuggest, startTurn, everyOf, regen, revealStep } from "../src/chat.js";
 
 const walk = (n, f) => { if (n && typeof n === "object") { f(n); Object.values(n).forEach((v) => walk(v, f)); } };
 const nodes = (t) => { const a = []; walk(t, (n) => a.push(n)); return a; };
@@ -52,7 +52,7 @@ test("chatView dibuja una burbuja por mensaje y el menú de 4 modelos", () => {
   assert.ok(menu.items.every((o) => o.onTap.event === "model" && o.onTap.arg === o.label));
   assert.equal(ns.find((n) => n.key === "model-btn").labelText, "GPT-4o ▾");
   assert.ok(ns.some((n) => n.onTap?.event === "followup" && n.onTap.arg === "x"));
-  assert.equal(ns.find((n) => n.key === "sg-scroll").direction, "horizontal");
+  assert.ok(ns.some((n) => n.key === "sg-0" && n.type === "Card"));
   const tf = ns.find((n) => n.key === "msg" && n.type === "TextField");
   assert.equal(tf.trailingIcon, undefined);
   const send = ns.find((n) => n.key === "send");
@@ -62,20 +62,24 @@ test("chatView dibuja una burbuja por mensaje y el menú de 4 modelos", () => {
   assert.ok(ns.find((n) => n.key === "typing").hidden);
 });
 
-test("nueva conversación solo con mensajes", () => {
+test("encabezado: atrás, nuevo chat (siempre) y modelo", () => {
   install(async () => null);
-  assert.ok(!nodes(chatView(S())).some((n) => n.key === "newchat"));
-  convStore.save("c1", { messages: [{ role: "user", text: "hi" }], suggests: [] });
-  assert.ok(nodes(chatView(S())).some((n) => n.key === "newchat" && n.type === "TextButton" && n.confirm && n.labelText === "Nuevo chat"));
+  const ns = nodes(chatView(S()));
+  assert.ok(ns.some((n) => n.key === "back" && n.onPressed.event === "back"));
+  assert.ok(ns.some((n) => n.key === "newchat" && n.type === "IconButton" && n.onPressed.event === "newChat"));
 });
 
-test("burbuja del bot con hora cuando hay at; sin at no", () => {
+test("separador de fecha con hora de Kino al cambiar el día o pasar >30 min; no entre mensajes cercanos", () => {
   install(async () => null);
-  convStore.save("c1", { messages: [{ role: "bot", text: "a", at: 1234 }, { role: "bot", text: "b" }], suggests: [] });
-  const ts = nodes(chatView(S())).filter((n) => /^time-/.test(n.key || ""));
-  assert.equal(ts.length, 1);
-  assert.equal(ts[0].time, 1234);
-  assert.equal(ts[0].timeFormat, "relative");
+  const t = new Date(2026, 0, 5, 10, 0).getTime();
+  convStore.save("c1", { messages: [
+    { role: "user", text: "a", at: t }, { role: "bot", text: "b", at: t + 60000 },
+    { role: "user", text: "c", at: t + 40 * 60000 }, { role: "bot", text: "d", at: t + 41 * 60000 },
+    { role: "user", text: "e", at: t + 24 * 3600000 }, { role: "bot", text: "f" },
+  ], suggests: [] });
+  const seps = nodes(chatView(S())).filter((n) => /^sept-/.test(n.key || ""));
+  assert.deepEqual(seps.map((n) => n.key), ["sept-0", "sept-2", "sept-4"]);
+  assert.ok(seps.every((n) => n.timeFormat === "clock" && n.time > 0));
 });
 
 test("copiar solo si cabe (≤500 caracteres y ≤6 líneas), en el menú de la burbuja", () => {
@@ -86,9 +90,9 @@ test("copiar solo si cabe (≤500 caracteres y ≤6 líneas), en el menú de la 
   assert.equal(copies.length, 1);
   assert.equal(copies[0].onTap.go.copy.text, "corto");
   const menu = ns.find((n) => n.key === "menu-0");
-  assert.equal(menu.anchor, "bubble-0");
-  assert.deepEqual(ns.find((n) => n.key === "bubble-0").onTap.ui, [{ open: "menu-0" }]);
-  assert.ok(!ns.some((n) => /^(copy|share)-/.test(n.key || "")));
+  assert.equal(menu.anchor, "more-0");
+  assert.deepEqual(ns.find((n) => n.key === "more-0").onPressed.ui, [{ open: "menu-0" }]);
+  assert.ok(!ns.some((n) => n.key === "copy")); // la última (7 líneas) no cabe: sin chip Copiar
 });
 
 test("compartir solo en celular, no en TV", () => {
@@ -97,6 +101,9 @@ test("compartir solo en celular, no en TV", () => {
   const shares = (c) => nodes(chatView(S(), c)).filter((n) => n.onTap?.event === "share");
   assert.equal(shares({}).length, 1);
   assert.equal(shares({ device: "tv" }).length, 0);
+  const chip = (c) => nodes(chatView(S(), c)).filter((n) => n.key === "share");
+  assert.equal(chip({}).length, 1);
+  assert.equal(chip({ device: "tv" }).length, 0);
 });
 
 test("fila del usuario alineada a la derecha", () => {
@@ -112,7 +119,7 @@ test("startTurn deja pendiente sin llamar a chat; árbol con every, loading y ty
   install(async () => { calls++; return null; });
   const { state } = await startTurn(S(), "hola", true);
   assert.equal(calls, 0);
-  assert.deepEqual(state.pending, { text: "hola" });
+  assert.deepEqual(state.pending, { text: "hola", convId: "c1" });
   assert.deepEqual(everyOf(state), { ms: 1000, event: "reply" });
   const ns = nodes(chatView(state));
   assert.equal(ns.find((n) => n.key === "send").loading, true);
@@ -201,6 +208,59 @@ test("reintentar quita la burbuja de error vieja (con éxito o con otro error)",
   assert.deepEqual(convStore.load("c1").messages.map(({ at, ...m }) => m), [{ role: "user", text: "hola" }, { role: "bot", text: "ya" }]);
 });
 
+test("chips Regenerar/Copiar/Compartir solo bajo la última respuesta y sin pendiente", () => {
+  install(async () => null);
+  convStore.save("c1", { messages: [{ role: "user", text: "q" }, { role: "bot", text: "a1" }, { role: "user", text: "q2" }, { role: "bot", text: "a2" }], suggests: [] });
+  const ns = nodes(chatView(S()));
+  for (const k of ["regen", "copy", "share"]) assert.equal(ns.filter((n) => n.key === k).length, 1);
+  assert.equal(ns.find((n) => n.key === "regen").onPressed.event, "regen");
+  assert.ok(!nodes(chatView({ ...S(), pending: { text: "q2" } })).some((n) => n.key === "regen"));
+});
+
+test("regen quita lo posterior a la última pregunta y deja el turno pendiente en dos fases", async () => {
+  let calls = 0;
+  install(async () => { calls++; return null; });
+  convStore.save("c1", { messages: [{ role: "user", text: "q" }, { role: "bot", text: "a1" }], suggests: ["x"] });
+  const { state } = await regen(S());
+  assert.equal(calls, 0);
+  assert.deepEqual(state.pending, { text: "q", convId: "c1" });
+  assert.deepEqual(convStore.load("c1").messages.map((m) => m.text), ["q"]);
+  install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "a2" } }] } : { data: { data: [] } }));
+  convStore.save("c1", { messages: [{ role: "user", text: "q" }], suggests: [] });
+  await runTurn(state);
+  assert.deepEqual(convStore.load("c1").messages.map((m) => m.text), ["q", "a2"]);
+});
+
+test("efecto de escritura: se revela por pasos hasta el total y luego quedan chips y sugerencias", async () => {
+  const reply = "Primera frase. Segunda frase. Tercera frase. Cuarta frase. " + "Más texto largo. ".repeat(40);
+  install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: reply } }] } : { data: { data: ["s"] } }));
+  const { state } = await startTurn(S(), "hola", true);
+  await runTurn(state);
+  const r = state.reveal;
+  assert.ok(r && r.steps >= 2 && r.steps <= 5 && r.step === 1 && r.at === 1);
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "reveal" });
+  const text = () => nodes(chatView(state)).filter((n) => /^bt-1-/.test(n.key || "")).map((n) => n.text).join("");
+  let prev = text().length;
+  assert.ok(prev > 0 && prev < reply.length);
+  assert.ok(!nodes(chatView(state)).some((n) => n.key === "regen"));
+  for (let i = 1; i < r.steps; i++) { revealStep(state); assert.ok(text().length >= prev); prev = text().length; }
+  assert.equal(state.reveal, undefined);
+  assert.equal(text(), reply);
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "suggest" });
+  assert.ok(nodes(chatView(state)).some((n) => n.key === "regen"));
+});
+
+test("un nuevo envío o cambiar de conversación muestra todo de inmediato", async () => {
+  install(async () => null);
+  convStore.save("c1", { messages: [{ role: "user", text: "q" }, { role: "bot", text: "Uno. Dos. Tres. Cuatro." }], suggests: [] });
+  const s = { ...S(), reveal: { conv: "c1", at: 1, step: 1, steps: 2 } };
+  const shown = (st) => nodes(chatView(st)).filter((n) => /^bt-1-/.test(n.key || "")).map((n) => n.text).join("");
+  assert.ok(shown(s).length < "Uno. Dos. Tres. Cuatro.".length);
+  assert.equal(shown({ ...s, convId: "c1", reveal: { ...s.reveal, conv: "otra" } }), "Uno. Dos. Tres. Cuatro.");
+  await startTurn(s, "nueva", true);
+  assert.equal(s.reveal, undefined);
+});
+
 test("chat vacío: 4 tarjetas que mandan followup con pregunta completa", () => {
   install(async () => null);
   const list = nodes(chatView(S())).find((n) => n.key === "msgs");
@@ -212,7 +272,9 @@ test("chat vacío: 4 tarjetas que mandan followup con pregunta completa", () => 
     assert.equal(c.onTap.timeoutMs, 30000);
     assert.ok(c.onTap.arg.length > 20 && !/\[/.test(c.onTap.arg));
   }
-  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").textEn, "Hi, I'm ClaudIA");
+  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").textEn, "GPT-4o is now active!");
+  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").text, "¡GPT-4o ya está activo!");
+  assert.ok(nodes(list.empty).some((n) => n.key === "start-t0" && /película/.test(n.text)));
 });
 
 test("el system de ClaudIA según idioma llega a la petición", async () => {

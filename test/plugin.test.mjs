@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 const walk = (n, f) => { if (n && typeof n === "object") { f(n); Object.values(n).forEach((v) => walk(v, f)); } };
 const nodes = (t) => { const a = []; walk(t, (n) => a.push(n)); return a; };
+const CHAT = { name: "chat", params: {} };
 const ok = (json) => ({ ok: true, status: 200, json: async () => json });
 
 function install(fetchImpl) {
@@ -33,7 +34,7 @@ test("tras pwEnter: chat con NavigationBar; send deja la respuesta del bot", asy
   assert.ok(ns.some((n) => n.type === "NavigationBar"));
   ({ state } = await screenEvent({ name: "send", value: "hi", state }));
   ({ state } = await screenEvent({ name: "reply", state }));
-  const texts = nodes(await screen({ state })).filter((n) => n.type === "Text").map((n) => n.text);
+  const texts = nodes(await screen({ state, route: CHAT })).filter((n) => n.type === "Text").map((n) => n.text);
   assert.ok(texts.includes("hola!"));
 });
 
@@ -43,10 +44,10 @@ test("vault not_member no lanza y se ve en el chat", async () => {
   globalThis.kino.vault = { get: async () => { throw { code: "not_member" }; } };
   const { screen, screenEvent } = await import("../src/plugin.js");
   const { state } = await screenEvent({ name: "send", value: "hi", state: { tab: "chat" } });
-  assert.ok(nodes(await screen({ state })).some((n) => n.type === "Text" && /no está disponible/.test(n.text || "")));
+  assert.ok(nodes(await screen({ state, route: CHAT })).some((n) => n.type === "Text" && /no está disponible/.test(n.text || "")));
 });
 
-const convOf = (m) => JSON.parse(m.get("conv:main"));
+const convOf = (m) => JSON.parse(m.get("conv:" + JSON.parse(m.get("convs"))[0].id));
 
 test("send sin value usa state.inputs.msg y vacia el campo", async () => {
   const m = install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "**r**" } }] } : { data: { data: [] } }));
@@ -56,7 +57,7 @@ test("send sin value usa state.inputs.msg y vacia el campo", async () => {
   let { state } = await screenEvent({ name: "send", state: { inputs: { msg: " hola " } } });
   assert.equal(state.inputs.msg, "");
   assert.equal(calls, 0);
-  assert.deepEqual(state.pending, { text: "hola" });
+  assert.deepEqual(state.pending, { text: "hola", convId: state.convId });
   assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola"]);
   ({ state } = await screenEvent({ name: "reply", state }));
   assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola", "r"]);
@@ -69,18 +70,20 @@ test("asPick prellena inputs.msg y no llama a fetch", async () => {
   let calls = 0;
   install(async () => { calls++; return null; });
   const { screenEvent } = await import("../src/plugin.js");
-  const { state } = await screenEvent({ name: "asPick", arg: "social:0", state: {} });
+  const { state, route } = await screenEvent({ name: "asPick", arg: "watch:1", state: {} });
   assert.equal(state.tab, "chat");
-  assert.match(state.inputs.msg, /Instagram/);
+  assert.match(state.inputs.msg, /parecidas/);
+  assert.deepEqual(route, { push: "chat", params: { id: state.convId } });
   assert.equal(calls, 0);
 });
 
-test("newChat borra la conversacion", async () => {
+test("newChat cambia a una conversación nueva sin borrar la anterior", async () => {
   const m = install(async () => null);
-  m.set("conv:main", "{}");
+  m.set("conv:abc", JSON.stringify({ messages: [{ role: "user", text: "x" }], suggests: [] }));
   const { screenEvent } = await import("../src/plugin.js");
-  await screenEvent({ name: "newChat", state: {} });
-  assert.equal(m.has("conv:main"), false);
+  const { state } = await screenEvent({ name: "newChat", state: { convId: "abc" } });
+  assert.notEqual(state.convId, "abc");
+  assert.equal(m.has("conv:abc"), true);
 });
 
 test("tras muchos turnos se guardan maximo 40 mensajes", async () => {
@@ -104,6 +107,7 @@ test("Scaffold inmersivo solo con caps immersive", async () => {
   install(async () => null);
   const { screen } = await import("../src/plugin.js");
   assert.equal((await screen({ state: {} })).immersive, undefined);
+  assert.equal((await screen({ state: {}, route: CHAT, caps: ["immersive"] })).immersive, true);
   assert.equal((await screen({ state: {}, caps: ["x"] })).immersive, undefined);
   assert.equal((await screen({ state: {}, caps: ["immersive"], insets: { top: 37 } })).immersive, true);
   assert.equal((await screen({ state: { tab: "assistant" }, caps: ["immersive"] })).immersive, true);

@@ -1,19 +1,11 @@
-// Chat tab: bubbles + follow-ups. History lives in kino.storage per convId; state only carries {tab, convId, model}.
+// Chat route: bubbles + follow-ups. History lives in kino.storage per convId (convs.js); state carries {tab, convId, model, pending, reveal}.
 import { MODELS, MODEL_LABELS, chat, suggest } from "./api.js";
 import { getSecret, clearSecret } from "./vault.js";
 import { isEs } from "./strings.js";
-import { LOGO, isImmersive, topSpace } from "./ui.js";
+import { LOGO, isImmersive, topSpace, pic } from "./ui.js";
+import { convStore } from "./convs.js";
 
-const key = (convId) => "conv:" + convId;
-
-export const convStore = {
-  load(convId) {
-    let d = kino.storage.get(key(convId));
-    if (typeof d === "string") { try { d = JSON.parse(d); } catch (e) { d = null; } }
-    return { messages: (d && Array.isArray(d.messages) && d.messages) || [], suggests: (d && Array.isArray(d.suggests) && d.suggests) || [] };
-  },
-  save(convId, data) { kino.storage.set(key(convId), JSON.stringify({ ...data, messages: data.messages.slice(-40) })); },
-};
+export { convStore };
 
 // Kino cuts a Text at 2000 characters: split long replies at line breaks (or hard at 2000 when a line is longer).
 const TEXT_MAX = 2000;
@@ -29,103 +21,143 @@ export function chunks(s) {
   return out;
 }
 
-const SUGGEST_ES = ["Dame ideas de qué cenar hoy, rápidas y con pocos ingredientes.", "Explícame cómo funciona la inteligencia artificial, de forma sencilla.", "Escribe un poema corto sobre el mar.", "Ayúdame a planear mi semana de forma organizada."];
-const SUGGEST_EN = ["Give me quick dinner ideas for tonight using few ingredients.", "Explain how artificial intelligence works in simple terms.", "Write a short poem about the sea.", "Help me plan my week in an organized way."];
-const CARDS = [["Qué cenar hoy", "What to eat tonight", "heart"], ["Cómo funciona la IA", "How AI works", "info"], ["Un poema corto", "A short poem", "edit"], ["Planear mi semana", "Plan my week", "calendar"]];
-
 // go.copy only fits up to 500 characters and 6 lines.
 const canCopy = (t) => t.length <= 500 && t.split("\n").length <= 6;
 
-function emptyView() {
-  const q = isEs() ? SUGGEST_ES : SUGGEST_EN;
+const MODEL_LINE = {
+  "Gemini 2.0": ["Respuestas rápidas para lo que quieras saber.", "Quick answers for whatever you want to know."],
+  "GPT-4o": ["Para conversar, recomendar y explicar con calma.", "For chatting, recommending and explaining at ease."],
+  "GPT-4o mini": ["Una opción ligera para las preguntas de todos los días.", "A light option for everyday questions."],
+  "DeepSeek AI": ["Otra voz para resolver tus dudas.", "Another voice to answer your questions."],
+};
+// [title, subtitle, full question] (es / en). The question is sent as is, so no [placeholders].
+const STARTS = [
+  ["Recomiéndame una película", "según mi ánimo de hoy", "Recomiéndame una película según mi ánimo de hoy. Pregúntame cómo me siento y qué género me apetece.", "Recommend me a movie", "based on my mood today", "Recommend me a movie based on my mood today. Ask me how I feel and what genre I'd like."],
+  ["Explícame una serie", "sin spoilers", "Recomiéndame una serie y explícame de qué va, sin spoilers.", "Explain a series to me", "no spoilers", "Recommend me a series and explain what it is about, with no spoilers."],
+  ["Un quiz de cine", "de 10 preguntas", "Hazme un quiz de 10 preguntas de cine con opciones, una por una, y al final dime mi puntaje.", "A movie quiz", "10 questions", "Give me a 10-question movie quiz with options, one at a time, and tell me my score at the end."],
+  ["Algo para ver en familia", "para esta noche", "Recomiéndame 5 películas para ver en familia esta noche.", "Something for the family", "for tonight", "Recommend 5 movies to watch as a family tonight."],
+];
+
+function emptyView(model) {
+  const [es, en] = MODEL_LINE[model] || ["", ""];
+  const i = Math.max(0, MODEL_LABELS.indexOf(model));
+  const q = isEs();
   return { type: "Column", key: "empty", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
-    { type: "Image", key: "empty-logo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: 96, h: 96, radius: "large" },
-    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: "Hola, soy ClaudIA", textEn: "Hi, I'm ClaudIA" },
-    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: "¿En qué te ayudo hoy?", textEn: "How can I help you today?" },
-    { type: "GridView", key: "empty-grid", columns: 2, gap: 8, children: CARDS.map(([es, en, icon], i) => (
-      { type: "Card", key: "start-" + i, variant: "outlined", padding: 12, h: 96, onTap: follow(q[i]), children: [
-        { type: "Column", key: "start-c" + i, gap: 8, children: [
-          { type: "Icon", key: "start-i" + i, name: icon, color: "primary" },
-          { type: "Text", key: "start-t" + i, style: "p", bold: true, text: es, textEn: en },
+    pic("empty-logo", "model-" + (i + 1), 96),
+    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: `¡${model} ya está activo!`, textEn: `${model} is now active!` },
+    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: es, textEn: en },
+    { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => (
+      { type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
+        { type: "Column", key: "start-c" + n, gap: 4, children: [
+          { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
+          { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] },
         ] },
-      ] })) },
+      ] })) } },
   ] };
 }
 
 const SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 30000 };
 const follow = (arg) => ({ event: "followup", arg, ui: [{ show: "typing" }], timeoutMs: 30000 });
 
-function bubble(m, i, tv) {
-  const mine = m.role === "user";
+// Typing effect: the reply is stored whole; the view shows it by sentences, one more step per 1 s tic.
+// Replace revealPlan/shownText/revealStep to plug real streaming later.
+const parts = (t) => t.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [t];
+export const revealPlan = (text) => { const n = Math.min(5, Math.max(2, Math.ceil(text.length / 250)), parts(text).length); return n >= 2 ? n : 0; };
+export const shownText = (text, step, steps) => { const p = parts(text); return p.slice(0, Math.ceil(p.length * step / steps)).join(""); };
+export function revealStep(state) {
+  const r = state.reveal;
+  if (r && ++r.step >= r.steps) delete state.reveal;
+  return { state };
+}
+
+const btn = (key, label, labelEn, icon, onPressed) => ({ type: "Button", variant: "secondary", key, icon, labelText: label, labelTextEn: labelEn, onPressed });
+const sepNode = (m, i) => ({ type: "Row", key: "sep-" + i, justify: "center", padding: { y: 4 }, children: [
+  { type: "Text", key: "sept-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "clock" },
+] });
+const needSep = (m, prev) => !!m.at && (!prev || !prev.at || m.at - prev.at > 30 * 60000 || new Date(m.at).toDateString() !== new Date(prev.at).toDateString());
+
+function userRow(m, i) {
+  return { type: "Row", key: "row-" + i, justify: "end", padding: { x: 12, y: 4 }, children: [
+    { type: "Card", key: "bubble-" + i, variant: "filled", background: "surfaceVariant", radius: "large", maxWidthFraction: 0.85, padding: 12,
+      children: chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t })) },
+  ] };
+}
+
+function botRow(m, i, { tv, last, busy, shown }) {
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }]
-    : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
-  const card = { type: "Card", key: "bubble-" + i, variant: "filled", background: mine ? "primaryContainer" : "surfaceVariant", radius: "large",
-    maxWidthFraction: 0.85, padding: 12, alignSelf: mine ? "end" : "start", children: texts };
-  const kids = [card];
-  if (!mine && !m.error) {
-    const items = [];
-    if (canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
-    if (!tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
-    if (items.length) {
-      const open = { ui: [{ open: "menu-" + i }] };
-      card.onTap = open;
-      card.onLongPress = open;
-      kids.push({ type: "PopupMenuButton", key: "menu-" + i, anchor: "bubble-" + i, items });
-    }
-  }
-  if (m.at) kids.push({ type: "Text", key: "time-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "relative", alignSelf: mine ? "end" : "start" });
+    : chunks(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
+  const items = [];
+  if (!m.error && canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
+  if (!m.error && !tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
+  const kids = [
+    { type: "Row", key: "bh-" + i, crossAxisAlignment: "center", gap: 8, children: [
+      { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 14, labelText: "ClaudIA" },
+      { type: "Text", key: "bn-" + i, style: "p", bold: true, weight: 1, text: "ClaudIA" },
+      ...(items.length ? [{ type: "IconButton", key: "more-" + i, icon: "more_vert", labelText: "Más", labelTextEn: "More", onPressed: { ui: [{ open: "menu-" + i }] } }] : []),
+    ] },
+    ...(items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : []),
+    { type: "Column", key: "bubble-" + i, animate: { duration: 300, curve: "ease" }, children: texts },
+  ];
   if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 30000 } });
-  if (mine) return { type: "Row", key: "row-" + i, justify: "end", padding: { x: 12, y: 4 }, children: [
-    { type: "Column", key: "col-" + i, crossAxisAlignment: "end", children: kids },
-  ] };
-  return { type: "Row", key: "row-" + i, crossAxisAlignment: "start", gap: 8, padding: { x: 12, y: 4 }, children: [
-    { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 16, labelText: "ClaudIA" },
-    { type: "Column", key: "col-" + i, weight: 1, crossAxisAlignment: "start", children: kids },
-  ] };
+  if (last && !busy && !m.error) {
+    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", child: { type: "Row", key: "chips-" + i, gap: 8, children: [
+      btn("regen", "Regenerar", "Regenerate", "refresh", { event: "regen", ui: [{ show: "typing" }], timeoutMs: 30000 }),
+      ...(canCopy(m.text) ? [btn("copy", "Copiar", "Copy", "copy", { go: { copy: { text: m.text, label: "ClaudIA" } } })] : []),
+      ...(!tv ? [btn("share", "Compartir", "Share", "share", { event: "share", arg: String(i) })] : []),
+    ] } });
+  }
+  return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
 }
 
 // The "typing" bubble always exists in the tree; `hidden` follows the pending turn.
 const typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
-  { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 16, labelText: "ClaudIA" },
+  { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
   { type: "CircularProgressIndicator", key: "typing-ld" },
   { type: "Text", key: "typing-t", style: "caption", color: "muted", text: "ClaudIA está escribiendo…", textEn: "ClaudIA is typing…" },
 ] });
 
-// Root timer: one tic per second while a reply (or its suggestions) is still to fetch.
-export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
+// Root timer: one tic per second while a reply is to fetch, to reveal, or its suggestions are to fetch.
+export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.reveal ? { ms: 1000, event: "reveal" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
 
 export function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
   const tv = ctx.device === "tv";
   const imm = isImmersive(ctx);
-  const children = messages.map((m, i) => bubble(m, i, tv));
-  if (messages.length && messages[messages.length - 1].role === "bot" && suggests.length && !state.pending) {
-    children.push({ type: "SingleChildScrollView", key: "sg-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child:
-      { type: "Row", key: "sg-row", gap: 8, children: suggests.map((s, i) => (
-        { type: "Card", key: "sg-" + i, variant: "outlined", padding: 8, w: 200, onTap: follow(s), children: [
-          { type: "Text", key: "sg-t" + i, style: "caption", maxLines: 2, text: s },
-        ] })) } });
+  const rev = state.reveal && state.reveal.conv === state.convId ? state.reveal : null;
+  const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId; // a turn pending for ANOTHER conversation shows nothing here
+  const busy = mine || !!rev;
+  const items = [];
+  messages.forEach((m, i) => {
+    if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
+    if (m.role === "user") items.push(userRow(m, i));
+    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text }));
+  });
+  if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
+    suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
+      { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
+        { type: "Text", key: "sg-t" + i, style: "p", weight: 1, maxLines: 3, text: s },
+        { type: "Icon", key: "sg-i" + i, name: "arrow_forward" },
+      ] },
+    ] }));
   }
   const head = [
-    { type: "CircleAvatar", key: "hd-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
-    { type: "Column", key: "hd-col", weight: 1, crossAxisAlignment: "start", children: [
-      { type: "Text", key: "hd-name", style: "p", bold: true, text: "ClaudIA" },
-      { type: "TextButton", key: "model-btn", labelText: state.model + " ▾", onPressed: { ui: [{ open: "model-menu" }] } },
-    ] },
-    ...(messages.length ? [{ type: "TextButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" }, confirm: "¿Borrar esta conversación?", confirmEn: "Delete this conversation?" }] : []),
+    { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", onPressed: { event: "back" } },
+    { type: "Text", key: "hd-name", style: "p", bold: true, weight: 1, text: "ClaudIA" },
+    { type: "TextButton", key: "model-btn", labelText: state.model + " ▾", onPressed: { ui: [{ open: "model-menu" }] } },
+    { type: "IconButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" } },
     ...(imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []),
   ];
   return {
     type: "Scaffold", key: "chat",
     body: { type: "Column", key: "chat-col", children: [
       ...(imm ? [topSpace(ctx, "hd-top")] : []),
-      { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: head },
+      { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 4, padding: { x: 8, y: 4 }, children: head },
       { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
-      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items: children, empty: emptyView() },
-      typingBubble(state.pending), // outside the list: it must exist while the list still draws its `empty`
+      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items, empty: emptyView(state.model) },
+      typingBubble(mine), // outside the list: it must exist while the list still draws its `empty`
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: !!state.pending, onPressed: SEND },
+        { type: "TextField", key: "msg", weight: 1, maxLength: 2000, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND },
       ] },
     ] },
   };
@@ -146,35 +178,38 @@ export async function startTurn(state, text, push) {
   if (push) await onSend(state, text);
   try {
     await getSecret();
-    state.pending = { text };
+    state.pending = { text, convId: state.convId };
     state.needSuggest = false;
+    delete state.reveal;
   } catch (e) {
-    fail(state, text, e);
+    fail(state, text, e, state.convId);
   }
   return { state };
 }
 
-function fail(state, text, e) {
+function fail(state, text, e, cid = state.convId) {
   if (e && e.code === "unauthorized") clearSecret();
   const net = e && e.code === "network";
-  const d = convStore.load(state.convId);
+  const d = convStore.load(cid);
   d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
   d.messages.push({ role: "bot", error: true, retry: text, at: Date.now(),
     text: net ? "Sin conexión. Revisa tu internet e inténtalo de nuevo." : "ClaudIA no está disponible en este momento. Inténtalo de nuevo.",
     textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again." });
-  convStore.save(state.convId, d);
+  convStore.save(cid, d);
   delete state.pending;
+  delete state.reveal;
   hide(state);
 }
 
-const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa.";
-const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. Reply in English, clearly and briefly, unless the person asks otherwise.";
+const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en películas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa.";
+const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise.";
 
 // The "reply" tic: one chat call; the pending turn always ends here, with the answer or a friendly error bubble.
 export async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) { delete state.pending; hide(state); return { state }; }
+  const cid = (state.pending && state.pending.convId) || state.convId; // the answer goes where the question was asked
   try {
-    const d = convStore.load(state.convId);
+    const d = convStore.load(cid);
     d.messages = d.messages.filter((m) => !(m.error && m.retry === text)); // a retry replaces its old error bubble
     const history = d.messages.filter((m) => !m.error);
     const last = history[history.length - 1];
@@ -183,24 +218,40 @@ export async function runTurn(state, text = state.pending && state.pending.text)
     const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
-    convStore.save(state.convId, d);
+    convStore.save(cid, d);
     delete state.pending;
-    state.needSuggest = true;
+    state.needSuggest = cid;
+    const steps = revealPlan(reply);
+    if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
     hide(state);
-  } catch (e) { fail(state, text, e); }
+  } catch (e) { fail(state, text, e, cid); }
   return { state };
 }
 
 // The "suggest" tic: never throws, always clears needSuggest (3 failed tics switch the timer off).
 export async function runSuggest(state) {
+  const cid = typeof state.needSuggest === "string" ? state.needSuggest : state.convId;
   state.needSuggest = false;
   try {
-    const d = convStore.load(state.convId);
+    const d = convStore.load(cid);
     const last = d.messages[d.messages.length - 1];
     if (!last || last.role !== "bot" || last.error) return { state };
     const { jwtSecret } = await getSecret();
     d.suggests = await suggest(jwtSecret, last.text, MODELS[state.model], isEs() ? "es" : "en");
-    convStore.save(state.convId, d);
+    convStore.save(cid, d);
   } catch (e) { /* suggestions are optional */ }
   return { state };
+}
+
+// Regenerate: drop everything after the last question and ask it again (two phases, like a send).
+export async function regen(state) {
+  if (state.pending) return { state };
+  const d = convStore.load(state.convId);
+  const u = d.messages.map((m) => m.role).lastIndexOf("user");
+  if (u < 0) return { state };
+  const text = d.messages[u].text;
+  d.messages = d.messages.slice(0, u + 1);
+  d.suggests = [];
+  convStore.save(state.convId, d);
+  return startTurn(state, text, false);
 }

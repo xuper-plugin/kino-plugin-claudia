@@ -88,6 +88,9 @@ var topSpace = (ctx, key2) => {
   const t = ctx && ctx.insets && ctx.insets.top || 0;
   return { type: "SizedBox", key: key2, h: SIZES.find((s) => s >= t) || 96 };
 };
+var ICON_BASE = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-claudia/main/icons/";
+var iconUrl = (name) => ICON_BASE + name + ".png";
+var pic = (key2, name, size = 40, extra = {}) => ({ type: "Image", key: key2, url: iconUrl(name), alt: "", aspect: "1:1", w: size, h: size, ...extra });
 
 // src/welcome.js
 var KOFI = "https://ko-fi.com/xuperplugins";
@@ -191,8 +194,8 @@ function cached(maxAge) {
   }
 }
 async function getSecret() {
-  const fresh = cached(FRESH_MS);
-  if (fresh) return fresh;
+  const fresh2 = cached(FRESH_MS);
+  if (fresh2) return fresh2;
   try {
     const blob = await kino.vault.get();
     if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inv\xE1lido"), { code: "unavailable" });
@@ -223,24 +226,63 @@ var clearSecret = () => {
   }
 };
 
-// src/chat.js
-var key = (convId) => "conv:" + convId;
-var convStore = {
-  load(convId) {
-    let d = kino.storage.get(key(convId));
-    if (typeof d === "string") {
-      try {
-        d = JSON.parse(d);
-      } catch (e) {
-        d = null;
-      }
+// src/convs.js
+var MAX_CONVS = 20;
+var MAX_MSGS = 40;
+var IDX = "convs";
+var key = (id) => "conv:" + id;
+var read = (k) => {
+  let d = kino.storage.get(k);
+  if (typeof d === "string") {
+    try {
+      d = JSON.parse(d);
+    } catch (e) {
+      d = null;
     }
+  }
+  return d;
+};
+var cut = (s, n) => {
+  s = String(s).replace(/\s+/g, " ").trim();
+  return s.length > n ? s.slice(0, n - 1) + "\u2026" : s;
+};
+var index = () => {
+  const i = read(IDX);
+  return Array.isArray(i) ? i : [];
+};
+var newId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+function put(id, data, updatedAt) {
+  const messages = data.messages.slice(-MAX_MSGS);
+  kino.storage.set(key(id), JSON.stringify({ ...data, messages }));
+  if (!messages.length) return;
+  const old = index().find((e) => e.id === id);
+  const firstUser = messages.find((m) => m.role === "user");
+  const lastBot = [...messages].reverse().find((m) => m.role === "bot" && !m.error);
+  const entry = { id, title: old && old.title || cut(firstUser ? firstUser.text : "\u2026", 40), preview: lastBot ? cut(lastBot.text, 80) : "", updatedAt };
+  const list = [entry, ...index().filter((e) => e.id !== id)].sort((a, b) => b.updatedAt - a.updatedAt);
+  for (const e of list.splice(MAX_CONVS)) kino.storage.remove(key(e.id));
+  kino.storage.set(IDX, JSON.stringify(list));
+}
+var convStore = {
+  load(id) {
+    const d = read(key(id));
     return { messages: d && Array.isArray(d.messages) && d.messages || [], suggests: d && Array.isArray(d.suggests) && d.suggests || [] };
   },
-  save(convId, data) {
-    kino.storage.set(key(convId), JSON.stringify({ ...data, messages: data.messages.slice(-40) }));
+  save(id, data) {
+    put(id, data, Date.now());
   }
 };
+function migrate() {
+  if (index().some((e) => e.id === "main")) return;
+  const d = convStore.load("main");
+  if (d.messages.length) put("main", d, d.messages[d.messages.length - 1].at || Date.now());
+}
+function listConvs() {
+  migrate();
+  return index().sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+// src/chat.js
 var TEXT_MAX = 2e3;
 function chunks(s) {
   const out = [];
@@ -259,85 +301,126 @@ function chunks(s) {
   if (cur || !out.length) out.push(cur);
   return out;
 }
-var SUGGEST_ES = ["Dame ideas de qu\xE9 cenar hoy, r\xE1pidas y con pocos ingredientes.", "Expl\xEDcame c\xF3mo funciona la inteligencia artificial, de forma sencilla.", "Escribe un poema corto sobre el mar.", "Ay\xFAdame a planear mi semana de forma organizada."];
-var SUGGEST_EN = ["Give me quick dinner ideas for tonight using few ingredients.", "Explain how artificial intelligence works in simple terms.", "Write a short poem about the sea.", "Help me plan my week in an organized way."];
-var CARDS = [["Qu\xE9 cenar hoy", "What to eat tonight", "heart"], ["C\xF3mo funciona la IA", "How AI works", "info"], ["Un poema corto", "A short poem", "edit"], ["Planear mi semana", "Plan my week", "calendar"]];
 var canCopy = (t) => t.length <= 500 && t.split("\n").length <= 6;
-function emptyView() {
-  const q = isEs() ? SUGGEST_ES : SUGGEST_EN;
+var MODEL_LINE = {
+  "Gemini 2.0": ["Respuestas r\xE1pidas para lo que quieras saber.", "Quick answers for whatever you want to know."],
+  "GPT-4o": ["Para conversar, recomendar y explicar con calma.", "For chatting, recommending and explaining at ease."],
+  "GPT-4o mini": ["Una opci\xF3n ligera para las preguntas de todos los d\xEDas.", "A light option for everyday questions."],
+  "DeepSeek AI": ["Otra voz para resolver tus dudas.", "Another voice to answer your questions."]
+};
+var STARTS = [
+  ["Recomi\xE9ndame una pel\xEDcula", "seg\xFAn mi \xE1nimo de hoy", "Recomi\xE9ndame una pel\xEDcula seg\xFAn mi \xE1nimo de hoy. Preg\xFAntame c\xF3mo me siento y qu\xE9 g\xE9nero me apetece.", "Recommend me a movie", "based on my mood today", "Recommend me a movie based on my mood today. Ask me how I feel and what genre I'd like."],
+  ["Expl\xEDcame una serie", "sin spoilers", "Recomi\xE9ndame una serie y expl\xEDcame de qu\xE9 va, sin spoilers.", "Explain a series to me", "no spoilers", "Recommend me a series and explain what it is about, with no spoilers."],
+  ["Un quiz de cine", "de 10 preguntas", "Hazme un quiz de 10 preguntas de cine con opciones, una por una, y al final dime mi puntaje.", "A movie quiz", "10 questions", "Give me a 10-question movie quiz with options, one at a time, and tell me my score at the end."],
+  ["Algo para ver en familia", "para esta noche", "Recomi\xE9ndame 5 pel\xEDculas para ver en familia esta noche.", "Something for the family", "for tonight", "Recommend 5 movies to watch as a family tonight."]
+];
+function emptyView(model) {
+  const [es, en] = MODEL_LINE[model] || ["", ""];
+  const i = Math.max(0, MODEL_LABELS.indexOf(model));
+  const q = isEs();
   return { type: "Column", key: "empty", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
-    { type: "Image", key: "empty-logo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: 96, h: 96, radius: "large" },
-    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: "Hola, soy ClaudIA", textEn: "Hi, I'm ClaudIA" },
-    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: "\xBFEn qu\xE9 te ayudo hoy?", textEn: "How can I help you today?" },
-    { type: "GridView", key: "empty-grid", columns: 2, gap: 8, children: CARDS.map(([es, en, icon], i) => ({ type: "Card", key: "start-" + i, variant: "outlined", padding: 12, h: 96, onTap: follow(q[i]), children: [
-      { type: "Column", key: "start-c" + i, gap: 8, children: [
-        { type: "Icon", key: "start-i" + i, name: icon, color: "primary" },
-        { type: "Text", key: "start-t" + i, style: "p", bold: true, text: es, textEn: en }
+    pic("empty-logo", "model-" + (i + 1), 96),
+    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: `\xA1${model} ya est\xE1 activo!`, textEn: `${model} is now active!` },
+    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: es, textEn: en },
+    { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => ({ type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
+      { type: "Column", key: "start-c" + n, gap: 4, children: [
+        { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
+        { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] }
       ] }
-    ] })) }
+    ] })) } }
   ] };
 }
 var SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 3e4 };
 var follow = (arg) => ({ event: "followup", arg, ui: [{ show: "typing" }], timeoutMs: 3e4 });
-function bubble(m, i, tv) {
-  const mine = m.role === "user";
-  const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
-  const card = {
-    type: "Card",
-    key: "bubble-" + i,
-    variant: "filled",
-    background: mine ? "primaryContainer" : "surfaceVariant",
-    radius: "large",
-    maxWidthFraction: 0.85,
-    padding: 12,
-    alignSelf: mine ? "end" : "start",
-    children: texts
-  };
-  const kids = [card];
-  if (!mine && !m.error) {
-    const items = [];
-    if (canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
-    if (!tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
-    if (items.length) {
-      const open = { ui: [{ open: "menu-" + i }] };
-      card.onTap = open;
-      card.onLongPress = open;
-      kids.push({ type: "PopupMenuButton", key: "menu-" + i, anchor: "bubble-" + i, items });
+var parts = (t) => t.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [t];
+var revealPlan = (text) => {
+  const n = Math.min(5, Math.max(2, Math.ceil(text.length / 250)), parts(text).length);
+  return n >= 2 ? n : 0;
+};
+var shownText = (text, step, steps) => {
+  const p = parts(text);
+  return p.slice(0, Math.ceil(p.length * step / steps)).join("");
+};
+function revealStep(state) {
+  const r = state.reveal;
+  if (r && ++r.step >= r.steps) delete state.reveal;
+  return { state };
+}
+var btn = (key2, label, labelEn, icon, onPressed) => ({ type: "Button", variant: "secondary", key: key2, icon, labelText: label, labelTextEn: labelEn, onPressed });
+var sepNode = (m, i) => ({ type: "Row", key: "sep-" + i, justify: "center", padding: { y: 4 }, children: [
+  { type: "Text", key: "sept-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "clock" }
+] });
+var needSep = (m, prev) => !!m.at && (!prev || !prev.at || m.at - prev.at > 30 * 6e4 || new Date(m.at).toDateString() !== new Date(prev.at).toDateString());
+function userRow(m, i) {
+  return { type: "Row", key: "row-" + i, justify: "end", padding: { x: 12, y: 4 }, children: [
+    {
+      type: "Card",
+      key: "bubble-" + i,
+      variant: "filled",
+      background: "surfaceVariant",
+      radius: "large",
+      maxWidthFraction: 0.85,
+      padding: 12,
+      children: chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }))
     }
-  }
-  if (m.at) kids.push({ type: "Text", key: "time-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "relative", alignSelf: mine ? "end" : "start" });
-  if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 3e4 } });
-  if (mine) return { type: "Row", key: "row-" + i, justify: "end", padding: { x: 12, y: 4 }, children: [
-    { type: "Column", key: "col-" + i, crossAxisAlignment: "end", children: kids }
-  ] };
-  return { type: "Row", key: "row-" + i, crossAxisAlignment: "start", gap: 8, padding: { x: 12, y: 4 }, children: [
-    { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 16, labelText: "ClaudIA" },
-    { type: "Column", key: "col-" + i, weight: 1, crossAxisAlignment: "start", children: kids }
   ] };
 }
+function botRow(m, i, { tv, last, busy, shown }) {
+  const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
+  const items = [];
+  if (!m.error && canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
+  if (!m.error && !tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
+  const kids = [
+    { type: "Row", key: "bh-" + i, crossAxisAlignment: "center", gap: 8, children: [
+      { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 14, labelText: "ClaudIA" },
+      { type: "Text", key: "bn-" + i, style: "p", bold: true, weight: 1, text: "ClaudIA" },
+      ...items.length ? [{ type: "IconButton", key: "more-" + i, icon: "more_vert", labelText: "M\xE1s", labelTextEn: "More", onPressed: { ui: [{ open: "menu-" + i }] } }] : []
+    ] },
+    ...items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : [],
+    { type: "Column", key: "bubble-" + i, animate: { duration: 300, curve: "ease" }, children: texts }
+  ];
+  if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 3e4 } });
+  if (last && !busy && !m.error) {
+    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", child: { type: "Row", key: "chips-" + i, gap: 8, children: [
+      btn("regen", "Regenerar", "Regenerate", "refresh", { event: "regen", ui: [{ show: "typing" }], timeoutMs: 3e4 }),
+      ...canCopy(m.text) ? [btn("copy", "Copiar", "Copy", "copy", { go: { copy: { text: m.text, label: "ClaudIA" } } })] : [],
+      ...!tv ? [btn("share", "Compartir", "Share", "share", { event: "share", arg: String(i) })] : []
+    ] } });
+  }
+  return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
+}
 var typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
-  { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 16, labelText: "ClaudIA" },
+  { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
   { type: "CircularProgressIndicator", key: "typing-ld" },
   { type: "Text", key: "typing-t", style: "caption", color: "muted", text: "ClaudIA est\xE1 escribiendo\u2026", textEn: "ClaudIA is typing\u2026" }
 ] });
-var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
+var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.reveal ? { ms: 1e3, event: "reveal" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
 function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
   const tv = ctx.device === "tv";
   const imm = isImmersive(ctx);
-  const children = messages.map((m, i) => bubble(m, i, tv));
-  if (messages.length && messages[messages.length - 1].role === "bot" && suggests.length && !state.pending) {
-    children.push({ type: "SingleChildScrollView", key: "sg-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "sg-row", gap: 8, children: suggests.map((s, i) => ({ type: "Card", key: "sg-" + i, variant: "outlined", padding: 8, w: 200, onTap: follow(s), children: [
-      { type: "Text", key: "sg-t" + i, style: "caption", maxLines: 2, text: s }
-    ] })) } });
+  const rev = state.reveal && state.reveal.conv === state.convId ? state.reveal : null;
+  const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId;
+  const busy = mine || !!rev;
+  const items = [];
+  messages.forEach((m, i) => {
+    if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
+    if (m.role === "user") items.push(userRow(m, i));
+    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text }));
+  });
+  if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
+    suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
+      { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
+        { type: "Text", key: "sg-t" + i, style: "p", weight: 1, maxLines: 3, text: s },
+        { type: "Icon", key: "sg-i" + i, name: "arrow_forward" }
+      ] }
+    ] }));
   }
   const head = [
-    { type: "CircleAvatar", key: "hd-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
-    { type: "Column", key: "hd-col", weight: 1, crossAxisAlignment: "start", children: [
-      { type: "Text", key: "hd-name", style: "p", bold: true, text: "ClaudIA" },
-      { type: "TextButton", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } }
-    ] },
-    ...messages.length ? [{ type: "TextButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" }, confirm: "\xBFBorrar esta conversaci\xF3n?", confirmEn: "Delete this conversation?" }] : [],
+    { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
+    { type: "Text", key: "hd-name", style: "p", bold: true, weight: 1, text: "ClaudIA" },
+    { type: "TextButton", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } },
+    { type: "IconButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" } },
     ...imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []
   ];
   return {
@@ -345,14 +428,14 @@ function chatView(state, ctx = {}) {
     key: "chat",
     body: { type: "Column", key: "chat-col", children: [
       ...imm ? [topSpace(ctx, "hd-top")] : [],
-      { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: head },
+      { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 4, padding: { x: 8, y: 4 }, children: head },
       { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
-      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items: children, empty: emptyView() },
-      typingBubble(state.pending),
+      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items, empty: emptyView(state.model) },
+      typingBubble(mine),
       // outside the list: it must exist while the list still draws its `empty`
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: !!state.pending, onPressed: SEND }
+        { type: "TextField", key: "msg", weight: 1, maxLength: 2e3, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND }
       ] }
     ] }
   };
@@ -371,17 +454,18 @@ async function startTurn(state, text, push) {
   if (push) await onSend(state, text);
   try {
     await getSecret();
-    state.pending = { text };
+    state.pending = { text, convId: state.convId };
     state.needSuggest = false;
+    delete state.reveal;
   } catch (e) {
-    fail2(state, text, e);
+    fail2(state, text, e, state.convId);
   }
   return { state };
 }
-function fail2(state, text, e) {
+function fail2(state, text, e, cid = state.convId) {
   if (e && e.code === "unauthorized") clearSecret();
   const net = e && e.code === "network";
-  const d = convStore.load(state.convId);
+  const d = convStore.load(cid);
   d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
   d.messages.push({
     role: "bot",
@@ -391,20 +475,22 @@ function fail2(state, text, e) {
     text: net ? "Sin conexi\xF3n. Revisa tu internet e int\xE9ntalo de nuevo." : "ClaudIA no est\xE1 disponible en este momento. Int\xE9ntalo de nuevo.",
     textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again."
   });
-  convStore.save(state.convId, d);
+  convStore.save(cid, d);
   delete state.pending;
+  delete state.reveal;
   hide(state);
 }
-var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa.";
-var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. Reply in English, clearly and briefly, unless the person asks otherwise.";
+var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa.";
+var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise.";
 async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) {
     delete state.pending;
     hide(state);
     return { state };
   }
+  const cid = state.pending && state.pending.convId || state.convId;
   try {
-    const d = convStore.load(state.convId);
+    const d = convStore.load(cid);
     d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
     const history = d.messages.filter((m) => !m.error);
     const last = history[history.length - 1];
@@ -413,80 +499,191 @@ async function runTurn(state, text = state.pending && state.pending.text) {
     const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
-    convStore.save(state.convId, d);
+    convStore.save(cid, d);
     delete state.pending;
-    state.needSuggest = true;
+    state.needSuggest = cid;
+    const steps = revealPlan(reply);
+    if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
     hide(state);
   } catch (e) {
-    fail2(state, text, e);
+    fail2(state, text, e, cid);
   }
   return { state };
 }
 async function runSuggest(state) {
+  const cid = typeof state.needSuggest === "string" ? state.needSuggest : state.convId;
   state.needSuggest = false;
   try {
-    const d = convStore.load(state.convId);
+    const d = convStore.load(cid);
     const last = d.messages[d.messages.length - 1];
     if (!last || last.role !== "bot" || last.error) return { state };
     const { jwtSecret } = await getSecret();
     d.suggests = await suggest(jwtSecret, last.text, MODELS[state.model], isEs() ? "es" : "en");
-    convStore.save(state.convId, d);
+    convStore.save(cid, d);
   } catch (e) {
   }
   return { state };
+}
+async function regen(state) {
+  if (state.pending) return { state };
+  const d = convStore.load(state.convId);
+  const u = d.messages.map((m) => m.role).lastIndexOf("user");
+  if (u < 0) return { state };
+  const text = d.messages[u].text;
+  d.messages = d.messages.slice(0, u + 1);
+  d.suggests = [];
+  convStore.save(state.convId, d);
+  return startTurn(state, text, false);
 }
 
 // src/assistant.js
 var P = (title, titleEn, text, textEn) => ({ title, titleEn, text, textEn });
 var CATEGORIES = [
-  { id: "social", label: "Social", labelEn: "Social", icon: "share", prompts: [
-    P("Publicaci\xF3n para Instagram", "Instagram post", "Escribe una publicaci\xF3n atractiva para Instagram sobre: [tema]. Incluye un gancho inicial, un llamado a la acci\xF3n y 5 hashtags relevantes.", "Write an engaging Instagram post about: [topic]. Include a hook, a call to action and 5 relevant hashtags."),
-    P("Hilo para X/Twitter", "X/Twitter thread", "Crea un hilo de 6 tuits sobre [tema]: el primero debe captar la atenci\xF3n y el \xFAltimo cerrar con una conclusi\xF3n.", "Create a 6-tweet thread about [topic]: the first must grab attention and the last must close with a takeaway."),
-    P("Ideas de contenido", "Content ideas", "Dame 10 ideas de contenido para redes sociales sobre [nicho], con formato sugerido (video, carrusel o texto).", "Give me 10 social media content ideas for [niche], with a suggested format (video, carousel or text).")
+  { id: "watch", label: "Qu\xE9 ver", labelEn: "What to watch", icon: "cat-watch", prompts: [
+    P("Qu\xE9 ver esta noche", "What to watch tonight", "Recomi\xE9ndame 5 pel\xEDculas para ver esta noche. Antes preg\xFAntame qu\xE9 g\xE9nero me apetece y con qui\xE9n la voy a ver.", "Recommend 5 movies for tonight. First ask me what genre I feel like and who I'm watching with."),
+    P("Algo parecido a\u2026", "Something like\u2026", "Recomi\xE9ndame 5 pel\xEDculas o series parecidas a [t\xEDtulo] y dime en qu\xE9 se parecen.", "Recommend 5 movies or series similar to [title] and tell me how they are alike."),
+    P("Series para marat\xF3n", "Series to binge", "Recomi\xE9ndame 5 series cortas (m\xE1ximo 2 temporadas) ideales para ver en un fin de semana.", "Recommend 5 short series (2 seasons at most) perfect for a weekend."),
+    P("Joyas escondidas", "Hidden gems", "Recomi\xE9ndame 5 pel\xEDculas poco conocidas pero muy bien valoradas de [g\xE9nero].", "Recommend 5 little-known but highly rated [genre] movies.")
   ] },
-  { id: "email", label: "Email", labelEn: "Email", icon: "send", prompts: [
-    P("Correo profesional", "Professional email", "Redacta un correo profesional y cordial para [destinatario] sobre [asunto]. Tono claro y conciso.", "Draft a professional, courteous email to [recipient] about [subject]. Clear and concise tone."),
-    P("Responder un correo", "Reply to an email", "Ay\xFAdame a responder este correo de forma amable y directa:\n\n[pega el correo aqu\xED]", "Help me reply to this email in a kind, direct way:\n\n[paste the email here]"),
-    P("Seguimiento sin respuesta", "Follow-up", "Escribe un correo de seguimiento breve para alguien que no ha respondido a mi mensaje sobre [tema], sin sonar insistente.", "Write a short follow-up email to someone who has not replied to my message about [topic], without sounding pushy.")
+  { id: "movies", label: "Pel\xEDculas", labelEn: "Movies", icon: "cat-movies", prompts: [
+    P("Expl\xEDcame el final", "Explain the ending", "Expl\xEDcame el final de la pel\xEDcula [t\xEDtulo]. Av\xEDsame antes de dar spoilers.", "Explain the ending of the movie [title]. Warn me before any spoilers."),
+    P("\xBFVale la pena?", "Is it worth it?", "\xBFVale la pena ver [t\xEDtulo]? Dame una opini\xF3n sin spoilers: de qu\xE9 trata, para qui\xE9n es y qu\xE9 tal est\xE1.", "Is [title] worth watching? Give me a spoiler-free opinion: what it is about, who it is for and how good it is."),
+    P("Datos curiosos", "Fun facts", "Cu\xE9ntame 7 datos curiosos del rodaje de [t\xEDtulo].", "Tell me 7 fun facts about the making of [title]."),
+    P("La saga en orden", "The saga in order", "\xBFEn qu\xE9 orden debo ver la saga [saga]? Dame la lista y una l\xEDnea de cada pel\xEDcula, sin spoilers.", "In what order should I watch the [saga] saga? Give me the list and one line per movie, no spoilers.")
   ] },
-  { id: "business", label: "Negocios y Marketing", labelEn: "Business & Marketing", icon: "bolt", prompts: [
-    P("Plan de marketing", "Marketing plan", "Crea un plan de marketing de 30 d\xEDas para [producto/servicio] dirigido a [p\xFAblico], con canales, acciones semanales y m\xE9tricas.", "Create a 30-day marketing plan for [product/service] aimed at [audience], with channels, weekly actions and metrics."),
-    P("Descripci\xF3n de producto", "Product description", "Escribe una descripci\xF3n persuasiva para [producto], destacando beneficios, no solo caracter\xEDsticas.", "Write a persuasive description for [product], highlighting benefits rather than just features."),
-    P("An\xE1lisis FODA", "SWOT analysis", "Haz un an\xE1lisis FODA (fortalezas, oportunidades, debilidades, amenazas) para [negocio o idea].", "Do a SWOT analysis (strengths, weaknesses, opportunities, threats) for [business or idea].")
+  { id: "series", label: "Series", labelEn: "Series", icon: "cat-series", prompts: [
+    P("Resumen sin spoilers", "Spoiler-free recap", "Hazme un resumen de la temporada [n\xFAmero] de [serie] para retomarla, sin adelantar nada de lo que viene despu\xE9s.", "Give me a recap of season [number] of [series] so I can pick it up again, without revealing anything that comes after."),
+    P("\xBFPor d\xF3nde empiezo?", "Where do I start?", "Quiero empezar [serie]. \xBFQu\xE9 debo saber antes y vale la pena desde el principio?", "I want to start [series]. What should I know first, and is it worth it from the beginning?"),
+    P("Episodios imprescindibles", "Must-watch episodes", "\xBFCu\xE1les son los 5 mejores episodios de [serie] y por qu\xE9?", "What are the 5 best episodes of [series] and why?")
   ] },
-  { id: "education", label: "Educaci\xF3n", labelEn: "Education", icon: "help", prompts: [
-    P("Expl\xEDcamelo f\xE1cil", "Explain it simply", "Expl\xEDcame [concepto] como si tuviera 12 a\xF1os, con un ejemplo cotidiano.", "Explain [concept] to me as if I were 12, with an everyday example."),
-    P("Plan de estudio", "Study plan", "Dise\xF1a un plan de estudio de 4 semanas para aprender [materia], con objetivos semanales y ejercicios.", "Design a 4-week study plan to learn [subject], with weekly goals and exercises."),
-    P("Preguntas de pr\xE1ctica", "Practice questions", "Genera 10 preguntas de pr\xE1ctica sobre [tema] con sus respuestas al final.", "Generate 10 practice questions about [topic] with the answers at the end.")
+  { id: "anime", label: "Anime", labelEn: "Anime", icon: "cat-anime", prompts: [
+    P("Para empezar", "To get started", "Soy nuevo en el anime. Recomi\xE9ndame 5 animes para empezar, de g\xE9neros distintos.", "I'm new to anime. Recommend 5 animes to start with, from different genres."),
+    P("Orden para verlo", "Watch order", "\xBFEn qu\xE9 orden debo ver [anime], incluyendo pel\xEDculas y OVAs?", "In what order should I watch [anime], including movies and OVAs?"),
+    P("Rellenos que puedo saltar", "Skippable fillers", "\xBFQu\xE9 episodios de relleno de [anime] puedo saltarme?", "Which filler episodes of [anime] can I skip?")
   ] },
-  { id: "writing", label: "Escritura", labelEn: "Writing", icon: "edit", prompts: [
+  { id: "trivia", label: "Trivia y juegos", labelEn: "Trivia & games", icon: "cat-trivia", prompts: [
+    P("Quiz de cine", "Movie quiz", "Hazme un quiz de 10 preguntas de cine con opciones, una por una, y al final dime mi puntaje.", "Give me a 10-question movie quiz with options, one at a time, and tell me my score at the end."),
+    P("Adivina la pel\xEDcula", "Guess the movie", "Juguemos: descr\xEDbeme una pel\xEDcula famosa solo con emojis y yo adivino. Dame una pista si fallo.", "Let's play: describe a famous movie to me using only emojis and I'll guess. Give me a hint if I miss."),
+    P("Frases c\xE9lebres", "Famous quotes", "Dime una frase c\xE9lebre del cine y yo adivino de qu\xE9 pel\xEDcula es. Llevemos la cuenta.", "Tell me a famous movie quote and I'll guess the movie. Let's keep score.")
+  ] },
+  { id: "night", label: "Noche de pelis", labelEn: "Movie night", icon: "cat-night", prompts: [
+    P("Plan con amigos", "Plan with friends", "Organiza una noche de pel\xEDculas para [n\xFAmero] amigos a los que nos gusta [g\xE9nero]: 2 pel\xEDculas, snacks y un juego.", "Plan a movie night for [number] friends who like [genre]: 2 movies, snacks and a game."),
+    P("Cita en casa", "Date night in", "Recomi\xE9ndame 3 pel\xEDculas para una cita en casa, con algo de romance pero no empalagosas.", "Recommend 3 movies for a date night in, with some romance but not too sappy."),
+    P("En familia", "Family time", "Recomi\xE9ndame 5 pel\xEDculas para ver en familia con ni\xF1os de [edad] a\xF1os.", "Recommend 5 movies to watch as a family with kids aged [age].")
+  ] },
+  { id: "writing", label: "Escritura", labelEn: "Writing", icon: "cat-writing", prompts: [
     P("Mejorar un texto", "Improve my text", "Mejora la redacci\xF3n, claridad y ortograf\xEDa de este texto sin cambiar su sentido:\n\n[pega el texto aqu\xED]", "Improve the wording, clarity and spelling of this text without changing its meaning:\n\n[paste the text here]"),
     P("Resumir", "Summarize", "Resume el siguiente texto en 5 puntos clave:\n\n[pega el texto aqu\xED]", "Summarize the following text in 5 key points:\n\n[paste the text here]")
   ] },
-  { id: "life", label: "Vida diaria", labelEn: "Daily life", icon: "mood", prompts: [
+  { id: "life", label: "Vida diaria", labelEn: "Daily life", icon: "cat-life", prompts: [
     P("Receta con lo que tengo", "Recipe from what I have", "Sugiere una receta sencilla con estos ingredientes: [ingredientes]. Incluye pasos y tiempo.", "Suggest a simple recipe using these ingredients: [ingredients]. Include steps and time."),
     P("Itinerario de viaje", "Travel itinerary", "Arma un itinerario de [N] d\xEDas para visitar [ciudad], con presupuesto medio y consejos locales.", "Build a [N]-day itinerary to visit [city], mid-range budget, with local tips.")
   ] }
 ];
+var HOME_CATS = CATEGORIES.slice(0, 6);
 var twin = (es, en, k = "text") => ({ [k]: es, [k + "En"]: en });
 function pickPrompt(arg) {
   const m = /^([a-z]+):(\d+)$/.exec(String(arg ?? ""));
   const p = m && CATEGORIES.find((c) => c.id === m[1])?.prompts[+m[2]];
   return p ? { text: p.text, textEn: p.textEn } : null;
 }
+var catById = (id) => CATEGORIES.find((c) => c.id === id);
+var card = (c, i, p) => ({ type: "Card", key: `pick-${c.id}-${i}`, variant: "filled", radius: "large", padding: 12, onTap: { event: "asPick", arg: `${c.id}:${i}` }, children: [
+  { type: "Column", key: `pick-c-${c.id}-${i}`, gap: 8, children: [
+    pic(`ic-${c.id}-${i}`, c.icon, 40, { alignSelf: "start" }),
+    { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 3, ...twin(p.title, p.titleEn) }
+  ] }
+] });
+var grid = (c, n) => ({ type: "GridView", key: "grid-" + c.id, columns: 2, gap: 8, padding: { x: 12 }, children: c.prompts.slice(0, n).map((p, i) => card(c, i, p)) });
+function catView(id, ctx = {}) {
+  const c = catById(id) || CATEGORIES[0];
+  return { body: { type: "Column", key: "cat-col", children: [
+    ...isImmersive(ctx) ? [topSpace(ctx, "cat-top")] : [],
+    { type: "Row", key: "cat-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
+      { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
+      { type: "Text", key: "cat-title", style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
+      ...isImmersive(ctx) ? [{ type: "SizedBox", key: "cat-close", w: 48 }] : []
+    ] },
+    { type: "SingleChildScrollView", key: "cat-scroll", weight: 1, children: [grid(c, 99)] }
+  ] } };
+}
 function assistantView(state, ctx = {}) {
+  const f = catById(state && state.filter) ? state.filter : "all";
   const children = isImmersive(ctx) ? [topSpace(ctx, "as-top")] : [];
-  for (const c of CATEGORIES) {
-    children.push({ type: "Text", key: "cat-" + c.id, style: "h5", bold: true, padding: { x: 16, y: 8 }, ...twin(c.label, c.labelEn) });
-    children.push({ type: "GridView", key: "grid-" + c.id, columns: 2, gap: 8, padding: { x: 12 }, children: c.prompts.map((p, i) => ({ type: "Card", key: `pick-${c.id}-${i}`, variant: "outlined", padding: 12, onTap: { event: "asPick", arg: `${c.id}:${i}` }, children: [
-      { type: "Column", key: `pick-c-${c.id}-${i}`, gap: 4, children: [
-        { type: "Icon", key: `ic-${c.id}-${i}`, name: c.icon, color: "primary" },
-        { type: "Text", key: `pt-${c.id}-${i}`, style: "p", bold: true, maxLines: 2, ...twin(p.title, p.titleEn) },
-        { type: "Text", key: `pp-${c.id}-${i}`, style: "caption", color: "muted", maxLines: 2, ...twin(p.text, p.textEn) }
-      ] }
-    ] })) });
+  const chip = (id, es, en) => ({ type: f === id ? "ElevatedButton" : "Button", ...f === id ? {} : { variant: "secondary" }, key: "flt-" + id, labelText: es, labelTextEn: en, onPressed: { event: "asFilter", arg: id } });
+  children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] } });
+  for (const c of CATEGORIES.filter((x) => f === "all" || x.id === f)) {
+    children.push({ type: "Row", key: "head-" + c.id, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
+      { type: "Text", key: "cat-" + c.id, style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
+      ...f === "all" ? [{ type: "IconButton", key: "more-" + c.id, icon: "arrow_forward", labelText: "Ver " + c.label, labelTextEn: "See " + c.labelEn, onPressed: { event: "asFilter", arg: c.id } }] : []
+    ] });
+    children.push(grid(c, f === "all" ? 2 : 99));
   }
   return { type: "Scaffold", key: "assistant", body: { type: "SingleChildScrollView", key: "assistant-scroll", children } };
+}
+
+// src/home.js
+var RECENT = 4;
+var twin2 = (es, en) => ({ text: es, textEn: en });
+var convCard = (e, k) => ({ type: "Card", key: "rc-" + k, variant: "filled", radius: "large", padding: 12, onTap: { event: "openConv", arg: e.id }, children: [
+  { type: "Column", key: "rc-c" + k, gap: 8, children: [
+    pic("rc-i" + k, "recent", 32, { alignSelf: "start" }),
+    { type: "Text", key: "rc-t" + k, style: "p", bold: true, maxLines: 2, text: e.title },
+    ...e.preview ? [{ type: "Text", key: "rc-p" + k, style: "caption", color: "muted", maxLines: 2, text: e.preview }] : []
+  ] }
+] });
+var section = (key2, es, en, extra = []) => ({ type: "Row", key: key2, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
+  { type: "Text", key: key2 + "-t", style: "h5", bold: true, weight: 1, ...twin2(es, en) },
+  ...extra
+] });
+function homeView(state, ctx = {}) {
+  const imm = isImmersive(ctx);
+  const recents = listConvs();
+  const tip = (k, cat, i, es, en) => ({ type: "Card", key: "tip-" + k, variant: "filled", radius: "large", padding: 12, onTap: { event: "asPick", arg: `${cat}:${i}` }, children: [
+    { type: "Column", key: "tip-c" + k, gap: 8, children: [pic("tip-i" + k, "cat-" + cat, 40, { alignSelf: "start" }), { type: "Text", key: "tip-t" + k, style: "p", bold: true, maxLines: 2, ...twin2(es, en) }] }
+  ] });
+  const children = [
+    ...imm ? [topSpace(ctx, "home-top")] : [],
+    { type: "Row", key: "home-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
+      { type: "TextButton", key: "home-model", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "home-model-menu" }] } },
+      { type: "SizedBox", key: "home-sp", weight: 1 },
+      { type: "IconButton", key: "home-hist", icon: "list", labelText: "Conversaciones", labelTextEn: "Conversations", onPressed: { event: "history" } },
+      ...imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []
+    ] },
+    { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
+    { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin2("\xBFEn qu\xE9 te ayudo hoy?", "How can I help you today?") },
+    { type: "Row", key: "home-input", padding: { x: 12, y: 4 }, crossAxisAlignment: "center", gap: 8, children: [
+      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2e3, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
+      { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 3e4 } }
+    ] },
+    { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => ({ type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
+      { type: "Row", key: "hc-r" + c.id, crossAxisAlignment: "center", gap: 8, children: [pic("hc-i" + c.id, c.icon, 32), { type: "Text", key: "hc-t" + c.id, style: "p", bold: true, text: c.label, textEn: c.labelEn }] }
+    ] })) } },
+    section("sg", "Sugerencias para ti", "Suggested for you"),
+    { type: "GridView", key: "sg-grid", columns: 2, gap: 8, padding: { x: 12 }, children: [
+      tip("a", "watch", 0, "Qu\xE9 ver esta noche", "What to watch tonight"),
+      tip("b", "movies", 0, "Expl\xEDcame un final", "Explain an ending to me")
+    ] }
+  ];
+  if (recents.length) {
+    children.push(section("rec", "Recientes", "Recent", [{ type: "TextButton", key: "rec-more", labelText: "Ver m\xE1s", labelTextEn: "View more", onPressed: { event: "history" } }]));
+    children.push({ type: "GridView", key: "rec-grid", columns: 2, gap: 8, padding: { x: 12, y: 4 }, children: recents.slice(0, RECENT).map(convCard) });
+  }
+  return { body: { type: "SingleChildScrollView", key: "home-scroll", children } };
+}
+function historyView(ctx = {}) {
+  const imm = isImmersive(ctx);
+  return { body: { type: "Column", key: "hist-col", children: [
+    ...imm ? [topSpace(ctx, "hist-top")] : [],
+    { type: "Row", key: "hist-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
+      { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
+      { type: "Text", key: "hist-title", style: "h5", bold: true, weight: 1, ...twin2("Conversaciones", "Conversations") },
+      ...imm ? [{ type: "SizedBox", key: "hist-close", w: 48 }] : []
+    ] },
+    { type: "SingleChildScrollView", key: "hist-scroll", weight: 1, children: [
+      { type: "GridView", key: "hist-grid", columns: 2, gap: 8, padding: { x: 12, y: 4 }, children: listConvs().map(convCard) }
+    ] }
+  ] } };
 }
 
 // src/door.js
@@ -521,27 +718,34 @@ var savedModel = () => {
 };
 var init = (state) => {
   state.model = state.model || savedModel() || MODEL_LABELS[0];
-  state.convId = state.convId || "main";
+  state.convId = state.convId || newId();
   state.tab = state.tab || "chat";
   return state;
 };
-async function screen({ state = {}, ...ctx } = {}) {
+var openChat = (state) => ({ state, route: { push: "chat", params: { id: state.convId } } });
+async function screen({ state = {}, route, ...ctx } = {}) {
   if (!isSupporter()) return welcomeView(ctx);
   init(state);
+  const name = route && route.name || "main";
   const assistant = state.tab === "assistant";
-  const v = assistant ? assistantView(state, ctx) : chatView(state, ctx);
+  const sub = name === "chat" || name === "cat" || name === "history";
+  const v = name === "chat" ? chatView(state, ctx) : name === "cat" ? catView(route.params && route.params.id, ctx) : name === "history" ? historyView(ctx) : assistant ? assistantView(state, ctx) : homeView(state, ctx);
   return {
     type: "Scaffold",
     key: "root",
     ...isImmersive(ctx) ? { immersive: true } : {},
     body: v.body,
     ...everyOf(state) ? { every: everyOf(state) } : {},
-    bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
+    ...sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
       { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" }
-    ] }
+    ] } }
   };
 }
+var fresh = (state) => {
+  state.convId = newId();
+  delete state.reveal;
+};
 async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   const v = arg ?? value;
   switch (name) {
@@ -556,6 +760,23 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
     case "tab":
       state.tab = v === "assistant" ? "assistant" : "chat";
       return { state: init(state) };
+    case "back":
+      return { state, route: { pop: true } };
+    case "history":
+      return { state: init(state), route: { push: "history" } };
+    case "openCat":
+      return { state: init(state), route: { push: "cat", params: { id: String(v) } } };
+    case "asFilter":
+      state.filter = v === "all" || pickPrompt(v + ":0") ? v : "all";
+      return { state: init(state) };
+    case "openConv":
+      init(state);
+      if (listConvs().some((e) => e.id === v)) {
+        state.convId = v;
+        delete state.reveal;
+        return openChat(state);
+      }
+      return { state };
     case "model":
       if (MODEL_LABELS.includes(v)) {
         state.model = v;
@@ -566,7 +787,8 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat":
       init(state);
-      kino.storage.remove("conv:" + state.convId);
+      fresh(state);
+      state.inputs = { ...state.inputs, msg: "" };
       return { state };
     case "reply":
       try {
@@ -575,6 +797,8 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
         delete state.pending;
         return { state };
       }
+    case "reveal":
+      return revealStep(state);
     case "suggest":
       try {
         return await runSuggest(state);
@@ -582,6 +806,18 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
         state.needSuggest = false;
         return { state };
       }
+    case "regen":
+      init(state);
+      return regen(state);
+    case "homeSend": {
+      init(state);
+      const text = String(value ?? state.inputs?.homeMsg ?? "").trim();
+      if (!text || state.pending) return { state };
+      fresh(state);
+      const out = await startTurn(state, text, true);
+      out.state.inputs = { ...state.inputs, homeMsg: "" };
+      return { ...out, route: { push: "chat", params: { id: state.convId } } };
+    }
     case "send":
     case "followup":
     case "retry": {
@@ -598,9 +834,11 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
     case "asPick": {
       init(state);
       const p = pickPrompt(v);
+      if (!p) return { state };
+      fresh(state);
       state.tab = "chat";
-      if (p) state.inputs = { ...state.inputs || {}, msg: isEs() ? p.text : p.textEn };
-      return { state };
+      state.inputs = { ...state.inputs || {}, msg: isEs() ? p.text : p.textEn };
+      return openChat(state);
     }
     default:
       return null;

@@ -29,15 +29,23 @@ const sup = () => setup({ supporter: JSON.stringify({ at: 1 }), "conv:main": JSO
 const IMM = JSON.stringify({ caps: ["immersive"], insets: { top: 37, bottom: 24, left: 0, right: 0 } });
 const CTX = [[], ["--context", IMM], ["--context", JSON.stringify({ device: "tv" })]];
 
-test("kit: chat con mensajes, vacío, asistente y bienvenida; phone inmersivo, sin caps y tv", () => {
+const route = (name, params = {}) => ({ route: { name, params } });
+const withCtx = (ctx, extra) => ["--context", JSON.stringify({ ...(ctx[1] ? JSON.parse(ctx[1]) : {}), ...extra })];
+
+test("kit: Home, chat vacío, chat con mensajes y pendiente, categoría, historial, asistente y bienvenida; phone inmersivo, sin caps y tv", () => {
   for (const ctx of CTX) {
-    const out = kit(sup(), ["screen"], ["--state", "{}", ...ctx]);
-    assert.match(out, /msgs/);
-    assert.match(out, /buenas/);
-    kit(setup({ supporter: JSON.stringify({ at: 1 }) }), ["screen"], ["--state", "{}", ...ctx]);
+    const home = kit(sup(), ["screen"], ["--state", "{}", ...ctx]);
+    assert.match(home, /home-scroll/);
+    assert.match(home, /rec-grid/); // conv:main migrada aparece en Recientes
+    const chat = (d, state) => kit(d, ["screen"], ["--state", state, ...withCtx(ctx, route("chat"))]);
+    assert.match(chat(sup(), '{"convId":"main"}'), /buenas/);
+    assert.match(chat(setup({ supporter: JSON.stringify({ at: 1 }) }), '{"convId":"nuevo"}'), /ya está activo/);
+    assert.match(chat(sup(), '{"convId":"main","pending":{"text":"otra"}}'), /typing/);
+    kit(sup(), ["screen"], ["--state", "{}", ...withCtx(ctx, route("cat", { id: "anime" }))]);
+    kit(sup(), ["screen"], ["--state", "{}", ...withCtx(ctx, route("history"))]);
     kit(sup(), ["screen"], ["--state", '{"tab":"assistant"}', ...ctx]);
+    kit(sup(), ["screen"], ["--state", '{"tab":"assistant","filter":"series"}', ...ctx]);
     kit(setup({}), ["screen"], ctx);
-    assert.match(kit(sup(), ["screen"], ["--state", '{"pending":{"text":"otra"}}', ...ctx]), /typing/);
   }
   assert.match(kit(sup(), ["screen"], ["--state", "{}", ...CTX[1]]), /"immersive": true/);
   assert.doesNotMatch(kit(sup(), ["screen"], ["--state", "{}", ...CTX[0]]), /immersive/);
@@ -46,10 +54,18 @@ test("kit: eventos", () => {
   const d = sup();
   kit(setup({}), ["screenEvent", "pwEnter"], ["--state", "{}"]);
   kit(d, ["screenEvent", "tab", "assistant"]);
+  kit(d, ["screenEvent", "asFilter", "anime"]);
   kit(d, ["screenEvent", "model", "GPT-4o"]);
-  kit(d, ["screenEvent", "asPick", "social:0"]);
+  kit(d, ["screenEvent", "asPick", "watch:0"]);
+  kit(d, ["screenEvent", "openCat", "anime"]);
+  kit(d, ["screenEvent", "openConv", "main"]);
+  kit(d, ["screenEvent", "history"]);
+  kit(d, ["screenEvent", "back"]);
   kit(d, ["screenEvent", "share", "1"]);
   kit(d, ["screenEvent", "newChat"]);
+  kit(d, ["screenEvent", "homeSend", "", '"hola"']);
+  kit(d, ["screenEvent", "regen"], ["--state", '{"convId":"main"}']);
+  kit(d, ["screenEvent", "reveal"], ["--state", '{"reveal":{"conv":"main","at":4,"step":1,"steps":2}}']);
   kit(d, ["screenEvent", "reply"], ["--state", '{"pending":{"text":"x"}}']);
   kit(d, ["screenEvent", "suggest"], ["--state", '{"needSuggest":true}']);
 });
