@@ -4,6 +4,7 @@ import { getSecret, clearSecret } from "./vault.js";
 import { isEs } from "./strings.js";
 import { LOGO, isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
 import { convStore } from "./convs.js";
+import { parseTitles, resolveCards } from "./cards.js";
 
 export { convStore };
 
@@ -52,13 +53,13 @@ function emptyView(model) {
 // Starter cards: always right above the input while the chat is empty (outside the centered greeting, so they never fall off the height).
 function startsStrip() {
   const q = isEs();
-  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => (
+  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => (
     { type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
       { type: "Column", key: "start-c" + n, gap: 4, children: [
         { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
         { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] },
       ] },
-    ] })) } };
+    ] })) }] };
 }
 
 const SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 30000 };
@@ -88,7 +89,28 @@ function userRow(m, i) {
   ] };
 }
 
-function botRow(m, i, { tv, last, busy, shown }) {
+const cardStrip = (m, i, loading) => {
+  const kids = loading ? m.titles.map((t, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 }))
+    : m.cards.map((c, j) => movieCard(c, i, j));
+  return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", children: [{ type: "Row", key: `mv-row-${i}`, gap: 8, children: kids }] };
+};
+
+function movieCard(c, i, j) {
+  const meta = [c.year, c.rating ? "★" + c.rating : null].filter(Boolean).join(" · ");
+  return { type: "Card", key: `mv-${i}-${j}`, variant: "filled", radius: "large", flush: true, elevation: 2, w: 160,
+    onTap: { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...(c.year ? { year: c.year } : {}) } } }, children: [
+      { type: "Column", key: `mv-c-${i}-${j}`, gap: 4, children: [
+        { type: "Image", key: `mv-p-${i}-${j}`, ...(c.poster ? { url: c.poster } : {}), alt: c.title, aspect: "2:3", fit: "cover", radius: "medium", fallback: { type: "Icon", key: `mv-f-${i}-${j}`, name: "movie" } },
+        { type: "Column", key: `mv-t-${i}-${j}`, gap: 4, padding: 8, children: [
+          { type: "Text", key: `mv-n-${i}-${j}`, style: "p", bold: true, maxLines: 2, text: c.title },
+          ...(meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : []),
+          ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "▶ En " + p, textEn: "▶ On " + p })),
+        ] },
+      ] },
+    ] };
+}
+
+function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }]
     : chunks(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
   const items = [];
@@ -103,13 +125,17 @@ function botRow(m, i, { tv, last, busy, shown }) {
     ...(items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : []),
     { type: "Column", key: "bubble-" + i, animate: { duration: 300, curve: "ease" }, children: texts },
   ];
+  if (!m.error && shown === m.text) {
+    if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
+    else if (cardsLoading && m.titles) kids.push(cardStrip(m, i, true));
+  }
   if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 30000 } });
   if (last && !busy && !m.error) {
-    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", child: { type: "Row", key: "chips-" + i, gap: 8, children: [
+    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", children: [{ type: "Row", key: "chips-" + i, gap: 8, children: [
       btn("regen", "Regenerar", "Regenerate", "refresh", { event: "regen", ui: [{ show: "typing" }], timeoutMs: 30000 }),
       ...(canCopy(m.text) ? [btn("copy", "Copiar", "Copy", "copy", { go: { copy: { text: m.text, label: "ClaudIA" } } })] : []),
       ...(!tv ? [btn("share", "Compartir", "Share", "share", { event: "share", arg: String(i) })] : []),
-    ] } });
+    ] }] });
   }
   return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
 }
@@ -122,7 +148,7 @@ const typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pendin
 ] });
 
 // Root timer: one tic per second while a reply is to fetch, to reveal, or its suggestions are to fetch.
-export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.reveal ? { ms: 1000, event: "reveal" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
+export const everyOf = (state) => (state.pending ? { ms: 1000, event: "reply" } : state.reveal ? { ms: 1000, event: "reveal" } : state.needCards ? { ms: 1000, event: "cards" } : state.needSuggest ? { ms: 1000, event: "suggest" } : undefined);
 
 export function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
@@ -135,7 +161,7 @@ export function chatView(state, ctx = {}) {
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
-    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text }));
+    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
   });
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
@@ -187,6 +213,7 @@ export async function startTurn(state, text, push) {
     await getSecret();
     state.pending = { text, convId: state.convId };
     state.needSuggest = false;
+    state.needCards = null;
     state.reveal = null;
   } catch (e) {
     fail(state, text, e, state.convId);
@@ -208,8 +235,8 @@ function fail(state, text, e, cid = state.convId) {
   hide(state);
 }
 
-const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en películas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa.";
-const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise.";
+const SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en películas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en español, de forma clara y breve, salvo que la persona pida otra cosa. Cuando recomiendes o hables de películas o series concretas, termina con una última línea exactamente así (la persona no la ve): [[TITULOS: Título original o conocido (año) | Otro título (año)]], con un máximo de 6 títulos y añade «serie» o «película» dentro del paréntesis si ayuda, por ejemplo (2016, serie). Si no hablas de títulos concretos, no la pongas.";
+const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise. When you recommend or discuss specific movies or series, end with one last line exactly like this (the person does not see it): [[TITLES: Original or well-known title (year) | Another title (year)]], at most 6 titles, adding series or movie inside the parentheses if it helps, e.g. (2016, series). If you do not discuss specific titles, leave it out.";
 
 // The "reply" tic: one chat call; the pending turn always ends here, with the answer or a friendly error bubble.
 export async function runTurn(state, text = state.pending && state.pending.text) {
@@ -223,12 +250,14 @@ export async function runTurn(state, text = state.pending && state.pending.text)
     if (last && last.role === "user" && last.text === text) history.pop(); // chat() appends the prompt itself
     const { jwtSecret } = await getSecret();
     const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
-    d.messages.push({ role: "bot", text: reply, at: Date.now() });
+    const { text: clean, titles } = parseTitles(reply);
+    d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...(titles.length ? { titles } : {}) });
     d.suggests = [];
     convStore.save(cid, d);
     state.pending = null;
     state.needSuggest = cid;
-    const steps = revealPlan(reply);
+    state.needCards = titles.length ? cid : null;
+    const steps = revealPlan(clean);
     if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
     hide(state);
   } catch (e) { fail(state, text, e, cid); }
@@ -261,4 +290,20 @@ export async function regen(state) {
   d.suggests = [];
   convStore.save(state.convId, d);
   return startTurn(state, text, false);
+}
+
+// The "cards" tic (after the reply): resolve the last answer's titles and save the cards on that message. Never throws.
+export async function runCards(state) {
+  const cid = typeof state.needCards === "string" ? state.needCards : state.convId;
+  state.needCards = null;
+  try {
+    const d = convStore.load(cid);
+    const m = d.messages[d.messages.length - 1];
+    if (!m || m.role !== "bot" || !m.titles || m.cards) return { state };
+    const cards = await resolveCards(m.titles);
+    const again = convStore.load(cid); // the person may have written meanwhile: save on the same message
+    const same = again.messages.find((x) => x.at === m.at && x.role === "bot");
+    if (same) { same.cards = cards; convStore.save(cid, again); }
+  } catch (e) { /* cards are optional */ }
+  return { state };
 }

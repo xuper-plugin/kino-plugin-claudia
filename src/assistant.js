@@ -85,8 +85,7 @@ export function assistantView(state, ctx = {}) {
   const f = catById(state && state.filter) ? state.filter : "all";
   const children = isImmersive(ctx) ? [topSpace(ctx, "as-top")] : [];
   const chip = (id, es, en) => ({ type: f === id ? "ElevatedButton" : "Button", ...(f === id ? {} : { variant: "secondary" }), key: "flt-" + id, labelText: es, labelTextEn: en, onPressed: { event: "asFilter", arg: id } });
-  children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child:
-    { type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] } });
+  children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] }] });
   for (const c of CATEGORIES.filter((x) => f === "all" || x.id === f)) {
     children.push({ type: "Row", key: "head-" + c.id, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
       { type: "Text", key: "cat-" + c.id, style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },

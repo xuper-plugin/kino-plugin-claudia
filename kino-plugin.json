@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -34,13 +34,22 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "39c2a9c97b2d519f26ff5e3b56cdbc3fa1afc574ed7ba1fdd921df63fa6bfcfd818008dcf6e6ca8b21cc8a1715a15e1a348598f7fb354aa69bac508b12751007"
+    "value": "6ee6e97860e5f5c5a51e5793537b7599bed234a8327b924f908558ce17d3a5e89a48d57f5f4be3f5f28ded98d3cef1ebc8af3a97dbf2b0951ab01dd31bddd206"
   },
   "secrets": {
     "constKey": {
       "seal": "kino-sealed:v1:oZ4yZNzGB5uVuQD1s5JSrO5YcMovcciFLFB7fcTh8hYOLjCO9l8Nt1pYTLG0wfjJPJZi_lQd7nW9gXge9WV2BQnXB0voId8u8_pfXtEczaJWfdcAZk9qXUDFC4c",
       "use": "cipher-key",
       "encoding": "hex"
+    }
+  },
+  "consumes": {
+    "xuper": {
+      "author": "xuper-plugin",
+      "door": "catalog",
+      "calls": [
+        "search"
+      ]
     }
   },
   "provides": {

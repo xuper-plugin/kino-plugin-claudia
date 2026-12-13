@@ -39,10 +39,10 @@ export function homeView(state, ctx = {}) {
       { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
       { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 30000 } },
     ] },
-    { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => (
+    { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => (
       { type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
         { type: "Row", key: "hc-r" + c.id, crossAxisAlignment: "center", gap: 8, children: [pic("hc-i" + c.id, c.icon, 32), { type: "Text", key: "hc-t" + c.id, style: "p", bold: true, text: c.label, textEn: c.labelEn }] },
-      ] })) } },
+      ] })) }] },
     section("sg", "Sugerencias para ti", "Suggested for you"),
     { type: "GridView", key: "sg-grid", columns: 2, gap: 8, padding: { x: 12 }, children: [
       tip("a", "watch", 0, "Qué ver esta noche", "What to watch tonight"),

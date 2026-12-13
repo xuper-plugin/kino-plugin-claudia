@@ -1,6 +1,6 @@
 import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
-import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen } from "./chat.js";
+import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards } from "./chat.js";
 import { homeView, historyView } from "./home.js";
 import { listConvs, newId } from "./convs.js";
 import { assistantView, catView, pickPrompt } from "./assistant.js";
@@ -49,6 +49,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "newChat": init(state); fresh(state); state.inputs = { ...state.inputs, msg: "" }; return { state };
     case "reply": try { return await runTurn(state); } catch (e) { state.pending = null; return { state }; }
     case "reveal": return revealStep(state);
+    case "cards": try { return await runCards(state); } catch (e) { state.needCards = null; return { state }; }
     case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
     case "regen": init(state); return regen(state);
     case "homeSend": {

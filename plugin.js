@@ -286,6 +286,78 @@ function listConvs() {
   return index().sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
+// src/cards.js
+var MAX_TITLES = 6;
+var MARK = /\[\[\s*(?:TITULOS|TÍTULOS|TITLES)\s*:([\s\S]*?)\]\]/gi;
+function parseTitles(reply) {
+  const titles = [];
+  let found = false;
+  let text = String(reply).replace(MARK, (_, body) => {
+    for (const part of body.split("|")) {
+      const m = /^\s*(.+?)\s*(?:\(([^)]*)\))?\s*$/.exec(part);
+      if (!m || !m[1].trim()) continue;
+      const hint = m[2] || "";
+      const year = (/\b(1[89]\d\d|20\d\d)\b/.exec(hint) || [])[1];
+      const kind = /serie|series|\btv\b|show/i.test(hint) ? "tv" : /pel[ií]cula|movie|film/i.test(hint) ? "movie" : void 0;
+      if (titles.length < MAX_TITLES) titles.push({ q: m[1].trim().slice(0, 100), ...year ? { year: +year } : {}, ...kind ? { kind } : {} });
+    }
+    found = true;
+    return "";
+  });
+  if (found) text = text.replace(/\s+$/, "");
+  return { text, titles };
+}
+var yearOf = (r) => +String(r.release_date || r.first_air_date || "").slice(0, 4) || 0;
+function cardFrom(answer, t) {
+  const ok = (answer && answer.results || []).filter((r2) => (r2.media_type === "movie" || r2.media_type === "tv") && !r2.adult && r2.id > 0 && (!t.kind || r2.media_type === t.kind));
+  const r = t.year && ok.find((x) => Math.abs(yearOf(x) - t.year) <= 1) || ok[0];
+  if (!r) return null;
+  const rating = Math.round((r.vote_average || 0) * 10) / 10;
+  return {
+    tmdb: r.id,
+    kind: r.media_type === "tv" ? "series" : "movie",
+    title: String(r.title || r.name || t.q).slice(0, 120),
+    year: yearOf(r) || void 0,
+    ...rating > 0 ? { rating } : {},
+    ...r.poster_path ? { poster: "https://image.tmdb.org/t/p/w342" + r.poster_path } : {},
+    ...r.overview ? { overview: String(r.overview).slice(0, 160) } : {}
+  };
+}
+var norm = (s) => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^a-z0-9]+/g, " ").trim();
+function matchPlugins(card2, entries) {
+  const names = [];
+  for (const e of entries || []) {
+    if (!e || !e.ok || !Array.isArray(e.value)) continue;
+    if (e.value.some((it) => it.tmdb && it.tmdb === card2.tmdb || norm(it.title) === norm(card2.title) && (!card2.year || !it.year || +it.year === card2.year))) names.push(String(e.name || e.id || e.repo));
+  }
+  return names;
+}
+var within = (p, ms) => typeof kino.sleep === "function" ? Promise.race([p, Promise.resolve(kino.sleep(ms)).then(() => null)]) : p;
+async function resolveCards(titles) {
+  if (typeof kino.tmdb !== "function") return [];
+  const language = isEs() ? "es-ES" : "en-US";
+  const one = async (t) => {
+    try {
+      const card2 = cardFrom(await kino.tmdb("/search/multi", { query: t.q, language, include_adult: false, page: 1 }), t);
+      if (!card2) return null;
+      try {
+        if (kino.plugins && typeof kino.plugins.callAll === "function") {
+          const entries = await kino.plugins.callAll("xuper", "search", { q: card2.title, type: card2.kind, tmdb: card2.tmdb });
+          const plugins = matchPlugins(card2, entries);
+          if (plugins.length) card2.plugins = plugins.slice(0, 2);
+        }
+      } catch (e) {
+      }
+      return card2;
+    } catch (e) {
+      return null;
+    }
+  };
+  const all = await Promise.all(titles.map((t) => within(one(t), 12e3)));
+  const seen = /* @__PURE__ */ new Set();
+  return all.filter((c) => c && !seen.has(c.tmdb) && seen.add(c.tmdb));
+}
+
 // src/chat.js
 var TEXT_MAX = 2e3;
 function chunks(s) {
@@ -329,12 +401,12 @@ function emptyView(model) {
 }
 function startsStrip() {
   const q = isEs();
-  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => ({ type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
+  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => ({ type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
     { type: "Column", key: "start-c" + n, gap: 4, children: [
       { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
       { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] }
     ] }
-  ] })) } };
+  ] })) }] };
 }
 var SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 3e4 };
 var follow = (arg) => ({ event: "followup", arg, ui: [{ show: "typing" }], timeoutMs: 3e4 });
@@ -371,7 +443,34 @@ function userRow(m, i) {
     }
   ] };
 }
-function botRow(m, i, { tv, last, busy, shown }) {
+var cardStrip = (m, i, loading) => {
+  const kids = loading ? m.titles.map((t, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 })) : m.cards.map((c, j) => movieCard(c, i, j));
+  return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", children: [{ type: "Row", key: `mv-row-${i}`, gap: 8, children: kids }] };
+};
+function movieCard(c, i, j) {
+  const meta = [c.year, c.rating ? "\u2605" + c.rating : null].filter(Boolean).join(" \xB7 ");
+  return {
+    type: "Card",
+    key: `mv-${i}-${j}`,
+    variant: "filled",
+    radius: "large",
+    flush: true,
+    elevation: 2,
+    w: 160,
+    onTap: { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...c.year ? { year: c.year } : {} } } },
+    children: [
+      { type: "Column", key: `mv-c-${i}-${j}`, gap: 4, children: [
+        { type: "Image", key: `mv-p-${i}-${j}`, ...c.poster ? { url: c.poster } : {}, alt: c.title, aspect: "2:3", fit: "cover", radius: "medium", fallback: { type: "Icon", key: `mv-f-${i}-${j}`, name: "movie" } },
+        { type: "Column", key: `mv-t-${i}-${j}`, gap: 4, padding: 8, children: [
+          { type: "Text", key: `mv-n-${i}-${j}`, style: "p", bold: true, maxLines: 2, text: c.title },
+          ...meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : [],
+          ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "\u25B6 En " + p, textEn: "\u25B6 On " + p }))
+        ] }
+      ] }
+    ]
+  };
+}
+function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
   const items = [];
   if (!m.error && canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
@@ -385,13 +484,17 @@ function botRow(m, i, { tv, last, busy, shown }) {
     ...items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : [],
     { type: "Column", key: "bubble-" + i, animate: { duration: 300, curve: "ease" }, children: texts }
   ];
+  if (!m.error && shown === m.text) {
+    if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
+    else if (cardsLoading && m.titles) kids.push(cardStrip(m, i, true));
+  }
   if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 3e4 } });
   if (last && !busy && !m.error) {
-    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", child: { type: "Row", key: "chips-" + i, gap: 8, children: [
+    kids.push({ type: "SingleChildScrollView", key: "chips-scroll-" + i, direction: "horizontal", children: [{ type: "Row", key: "chips-" + i, gap: 8, children: [
       btn("regen", "Regenerar", "Regenerate", "refresh", { event: "regen", ui: [{ show: "typing" }], timeoutMs: 3e4 }),
       ...canCopy(m.text) ? [btn("copy", "Copiar", "Copy", "copy", { go: { copy: { text: m.text, label: "ClaudIA" } } })] : [],
       ...!tv ? [btn("share", "Compartir", "Share", "share", { event: "share", arg: String(i) })] : []
-    ] } });
+    ] }] });
   }
   return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
 }
@@ -400,7 +503,7 @@ var typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending,
   { type: "CircularProgressIndicator", key: "typing-ld" },
   { type: "Text", key: "typing-t", style: "caption", color: "muted", text: "ClaudIA est\xE1 escribiendo\u2026", textEn: "ClaudIA is typing\u2026" }
 ] });
-var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.reveal ? { ms: 1e3, event: "reveal" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
+var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.reveal ? { ms: 1e3, event: "reveal" } : state.needCards ? { ms: 1e3, event: "cards" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
 function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
   const tv = ctx.device === "tv";
@@ -412,7 +515,7 @@ function chatView(state, ctx = {}) {
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
-    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text }));
+    else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
   });
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
@@ -464,6 +567,7 @@ async function startTurn(state, text, push) {
     await getSecret();
     state.pending = { text, convId: state.convId };
     state.needSuggest = false;
+    state.needCards = null;
     state.reveal = null;
   } catch (e) {
     fail2(state, text, e, state.convId);
@@ -488,8 +592,8 @@ function fail2(state, text, e, cid = state.convId) {
   state.reveal = null;
   hide(state);
 }
-var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa.";
-var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise.";
+var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa. Cuando recomiendes o hables de pel\xEDculas o series concretas, termina con una \xFAltima l\xEDnea exactamente as\xED (la persona no la ve): [[TITULOS: T\xEDtulo original o conocido (a\xF1o) | Otro t\xEDtulo (a\xF1o)]], con un m\xE1ximo de 6 t\xEDtulos y a\xF1ade \xABserie\xBB o \xABpel\xEDcula\xBB dentro del par\xE9ntesis si ayuda, por ejemplo (2016, serie). Si no hablas de t\xEDtulos concretos, no la pongas.";
+var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise. When you recommend or discuss specific movies or series, end with one last line exactly like this (the person does not see it): [[TITLES: Original or well-known title (year) | Another title (year)]], at most 6 titles, adding series or movie inside the parentheses if it helps, e.g. (2016, series). If you do not discuss specific titles, leave it out.";
 async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) {
     state.pending = null;
@@ -505,12 +609,14 @@ async function runTurn(state, text = state.pending && state.pending.text) {
     if (last && last.role === "user" && last.text === text) history.pop();
     const { jwtSecret } = await getSecret();
     const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
-    d.messages.push({ role: "bot", text: reply, at: Date.now() });
+    const { text: clean, titles } = parseTitles(reply);
+    d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...titles.length ? { titles } : {} });
     d.suggests = [];
     convStore.save(cid, d);
     state.pending = null;
     state.needSuggest = cid;
-    const steps = revealPlan(reply);
+    state.needCards = titles.length ? cid : null;
+    const steps = revealPlan(clean);
     if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
     hide(state);
   } catch (e) {
@@ -542,6 +648,24 @@ async function regen(state) {
   d.suggests = [];
   convStore.save(state.convId, d);
   return startTurn(state, text, false);
+}
+async function runCards(state) {
+  const cid = typeof state.needCards === "string" ? state.needCards : state.convId;
+  state.needCards = null;
+  try {
+    const d = convStore.load(cid);
+    const m = d.messages[d.messages.length - 1];
+    if (!m || m.role !== "bot" || !m.titles || m.cards) return { state };
+    const cards = await resolveCards(m.titles);
+    const again = convStore.load(cid);
+    const same = again.messages.find((x) => x.at === m.at && x.role === "bot");
+    if (same) {
+      same.cards = cards;
+      convStore.save(cid, again);
+    }
+  } catch (e) {
+  }
+  return { state };
 }
 
 // src/assistant.js
@@ -620,7 +744,7 @@ function assistantView(state, ctx = {}) {
   const f = catById(state && state.filter) ? state.filter : "all";
   const children = isImmersive(ctx) ? [topSpace(ctx, "as-top")] : [];
   const chip = (id, es, en) => ({ type: f === id ? "ElevatedButton" : "Button", ...f === id ? {} : { variant: "secondary" }, key: "flt-" + id, labelText: es, labelTextEn: en, onPressed: { event: "asFilter", arg: id } });
-  children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] } });
+  children.push({ type: "SingleChildScrollView", key: "flt-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "flt-row", gap: 8, children: [chip("all", "Todo", "All"), ...CATEGORIES.map((c) => chip(c.id, c.label, c.labelEn))] }] });
   for (const c of CATEGORIES.filter((x) => f === "all" || x.id === f)) {
     children.push({ type: "Row", key: "head-" + c.id, crossAxisAlignment: "center", padding: { x: 16, y: 4 }, children: [
       { type: "Text", key: "cat-" + c.id, style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
@@ -665,9 +789,9 @@ function homeView(state, ctx = {}) {
       { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
       { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 3e4 } }
     ] },
-    { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => ({ type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
+    { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, children: [{ type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => ({ type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
       { type: "Row", key: "hc-r" + c.id, crossAxisAlignment: "center", gap: 8, children: [pic("hc-i" + c.id, c.icon, 32), { type: "Text", key: "hc-t" + c.id, style: "p", bold: true, text: c.label, textEn: c.labelEn }] }
-    ] })) } },
+    ] })) }] },
     section("sg", "Sugerencias para ti", "Suggested for you"),
     { type: "GridView", key: "sg-grid", columns: 2, gap: 8, padding: { x: 12 }, children: [
       tip("a", "watch", 0, "Qu\xE9 ver esta noche", "What to watch tonight"),
@@ -809,6 +933,13 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       }
     case "reveal":
       return revealStep(state);
+    case "cards":
+      try {
+        return await runCards(state);
+      } catch (e) {
+        state.needCards = null;
+        return { state };
+      }
     case "suggest":
       try {
         return await runSuggest(state);

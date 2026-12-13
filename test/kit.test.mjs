@@ -86,3 +86,15 @@ test("kit: consumidor llama a la puerta ai sin caché -> 'Abre ClaudIA'", () => 
   const out = (r.stdout || "") + (r.stderr || "");
   assert.match(out, /Abre ClaudIA/);
 });
+
+test("kit: tarjetas de películas (esqueletos y tarjetas) y tic cards, sin dropped en los tres contextos", () => {
+  const card = { tmdb: 4, kind: "movie", title: "Mad Max: Fury Road", year: 2015, rating: 7.8, poster: "https://image.tmdb.org/t/p/w342/p.jpg", plugins: ["Xuper", "GnulaHD"] };
+  const mk = (cards) => setup({ supporter: JSON.stringify({ at: 1 }), "conv:k": JSON.stringify({ messages: [{ role: "user", text: "q", at: 1 }, { role: "bot", text: "Mira.", at: 2, titles: [{ q: "a" }, { q: "b" }], ...(cards ? { cards: [card, { ...card, tmdb: 5, poster: undefined, plugins: undefined }] } : {}) }], suggests: [] }) });
+  for (const ctx of CTX) {
+    const withCards = kit(mk(true), ["screen"], ["--state", '{"convId":"k"}', ...withCtx(ctx, route("chat"))]);
+    assert.match(withCards, /titleByIds/);
+    assert.match(withCards, /"aspect": "2:3"/);
+    assert.match(kit(mk(false), ["screen"], ["--state", '{"convId":"k","needCards":"k"}', ...withCtx(ctx, route("chat"))]), /skeleton/i);
+  }
+  kit(mk(false), ["screenEvent", "cards"], ["--state", '{"convId":"k","needCards":"k"}']);
+});
