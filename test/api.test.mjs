@@ -31,8 +31,12 @@ test("chat parsea choices[0].message.content y manda historial como system", asy
 });
 
 test("suggest parsea data.data", async () => {
-  kino.fetch = async () => ({ ok: true, status: 200, json: () => ({ data: { data: ["a", "b"] } }) });
+  let sent;
+  kino.fetch = async (u, o) => { sent = JSON.parse(o.body); return { ok: true, status: 200, json: () => ({ data: { data: ["a", "b"] } }) }; };
   assert.deepEqual(await suggest("s", "resp", "gpt-4o"), ["a", "b"]);
+  assert.deepEqual(sent.messages.map((m) => m.role), ["system", "assistant"]);
+  await suggest("s", "resp", "gpt-4o", "en");
+  assert.match(sent.messages[0].content[0].text, /English/);
 });
 
 test("chat con respuesta mala lanza error", async () => {

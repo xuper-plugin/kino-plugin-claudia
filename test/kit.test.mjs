@@ -37,6 +37,7 @@ test("kit: chat con mensajes, vacío, asistente y bienvenida; phone inmersivo, s
     kit(setup({ supporter: JSON.stringify({ at: 1 }) }), ["screen"], ["--state", "{}", ...ctx]);
     kit(sup(), ["screen"], ["--state", '{"tab":"assistant"}', ...ctx]);
     kit(setup({}), ["screen"], ctx);
+    assert.match(kit(sup(), ["screen"], ["--state", '{"pending":{"text":"otra"}}', ...ctx]), /typing/);
   }
   assert.match(kit(sup(), ["screen"], ["--state", "{}", ...CTX[1]]), /"immersive": true/);
   assert.doesNotMatch(kit(sup(), ["screen"], ["--state", "{}", ...CTX[0]]), /immersive/);
@@ -49,6 +50,8 @@ test("kit: eventos", () => {
   kit(d, ["screenEvent", "asPick", "social:0"]);
   kit(d, ["screenEvent", "share", "1"]);
   kit(d, ["screenEvent", "newChat"]);
+  kit(d, ["screenEvent", "reply"], ["--state", '{"pending":{"text":"x"}}']);
+  kit(d, ["screenEvent", "suggest"], ["--state", '{"needSuggest":true}']);
 });
 
 test("kit: consumidor llama a la puerta ai sin caché -> 'Abre ClaudIA'", () => {

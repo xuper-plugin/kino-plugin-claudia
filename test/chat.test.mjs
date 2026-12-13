@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { MODEL_LABELS } from "../src/api.js";
-import { convStore, chatView, onSend, runTurn } from "../src/chat.js";
+import { convStore, chatView, onSend, runTurn, runSuggest, startTurn, everyOf } from "../src/chat.js";
 
 const walk = (n, f) => { if (n && typeof n === "object") { f(n); Object.values(n).forEach((v) => walk(v, f)); } };
 const nodes = (t) => { const a = []; walk(t, (n) => a.push(n)); return a; };
@@ -25,6 +25,7 @@ test("runTurn agrega respuesta del bot y follow-ups al historial (storage)", asy
   const { state } = await onSend(s, "2+2?");
   const out = await runTurn(state, "2+2?");
   assert.ok(out.state);
+  await runSuggest(out.state);
   const d = convStore.load("c1");
   assert.deepEqual(d.messages.map(({ at, ...m }) => m), [{ role: "user", text: "2+2?" }, { role: "bot", text: "4" }]);
   assert.ok(d.messages.every((m) => m.at > 0));
@@ -51,17 +52,21 @@ test("chatView dibuja una burbuja por mensaje y el menú de 4 modelos", () => {
   assert.ok(menu.items.every((o) => o.onTap.event === "model" && o.onTap.arg === o.label));
   assert.equal(ns.find((n) => n.key === "model-btn").labelText, "GPT-4o ▾");
   assert.ok(ns.some((n) => n.onTap?.event === "followup" && n.onTap.arg === "x"));
+  assert.equal(ns.find((n) => n.key === "sg-scroll").direction, "horizontal");
   const tf = ns.find((n) => n.key === "msg" && n.type === "TextField");
-  assert.equal(tf.trailingIcon, "send");
-  assert.equal(tf.onTrailingTap.event, "send");
-  assert.ok(!ns.some((n) => n.key === "send"));
+  assert.equal(tf.trailingIcon, undefined);
+  const send = ns.find((n) => n.key === "send");
+  assert.equal(send.onPressed.event, "send");
+  assert.equal(send.labelText, "Enviar");
+  assert.ok(!send.loading);
+  assert.ok(ns.find((n) => n.key === "typing").hidden);
 });
 
 test("nueva conversación solo con mensajes", () => {
   install(async () => null);
   assert.ok(!nodes(chatView(S())).some((n) => n.key === "newchat"));
   convStore.save("c1", { messages: [{ role: "user", text: "hi" }], suggests: [] });
-  assert.ok(nodes(chatView(S())).some((n) => n.key === "newchat" && n.confirm));
+  assert.ok(nodes(chatView(S())).some((n) => n.key === "newchat" && n.type === "TextButton" && n.confirm && n.labelText === "Nuevo chat"));
 });
 
 test("burbuja del bot con hora cuando hay at; sin at no", () => {
@@ -73,25 +78,79 @@ test("burbuja del bot con hora cuando hay at; sin at no", () => {
   assert.equal(ts[0].timeFormat, "relative");
 });
 
-test("copiar solo si cabe (≤500 caracteres y ≤6 líneas)", () => {
+test("copiar solo si cabe (≤500 caracteres y ≤6 líneas), en el menú de la burbuja", () => {
   install(async () => null);
   convStore.save("c1", { messages: [{ role: "bot", text: "corto" }, { role: "bot", text: "x".repeat(501) }, { role: "bot", text: "l\n".repeat(7) }], suggests: [] });
-  const copies = nodes(chatView(S())).filter((n) => /^copy-/.test(n.key || ""));
-  assert.deepEqual(copies.map((n) => n.key), ["copy-0"]);
-  assert.equal(copies[0].onPressed.go.copy.text, "corto");
+  const ns = nodes(chatView(S()));
+  const copies = ns.filter((n) => n.label === "Copiar");
+  assert.equal(copies.length, 1);
+  assert.equal(copies[0].onTap.go.copy.text, "corto");
+  const menu = ns.find((n) => n.key === "menu-0");
+  assert.equal(menu.anchor, "bubble-0");
+  assert.deepEqual(ns.find((n) => n.key === "bubble-0").onTap.ui, [{ open: "menu-0" }]);
+  assert.ok(!ns.some((n) => /^(copy|share)-/.test(n.key || "")));
 });
 
 test("compartir solo en celular, no en TV", () => {
   install(async () => null);
   convStore.save("c1", { messages: [{ role: "bot", text: "a" }], suggests: [] });
-  assert.ok(nodes(chatView(S())).some((n) => n.key === "share-0"));
-  assert.ok(!nodes(chatView(S(), { device: "tv" })).some((n) => /^share-/.test(n.key || "")));
+  const shares = (c) => nodes(chatView(S(), c)).filter((n) => n.onTap?.event === "share");
+  assert.equal(shares({}).length, 1);
+  assert.equal(shares({ device: "tv" }).length, 0);
 });
 
-test("encabezado: nombre solo en inmersivo", () => {
+test("fila del usuario alineada a la derecha", () => {
   install(async () => null);
-  assert.ok(!nodes(chatView(S())).some((n) => n.key === "hd-name"));
-  assert.ok(nodes(chatView(S(), { caps: ["immersive"], insets: { top: 37 } })).some((n) => n.key === "hd-name"));
+  convStore.save("c1", { messages: [{ role: "user", text: "hi" }], suggests: [] });
+  const row = nodes(chatView(S())).find((n) => n.key === "row-0");
+  assert.equal(row.type, "Row");
+  assert.equal(row.justify, "end");
+});
+
+test("startTurn deja pendiente sin llamar a chat; árbol con every, loading y typing visible", async () => {
+  let calls = 0;
+  install(async () => { calls++; return null; });
+  const { state } = await startTurn(S(), "hola", true);
+  assert.equal(calls, 0);
+  assert.deepEqual(state.pending, { text: "hola" });
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "reply" });
+  const ns = nodes(chatView(state));
+  assert.equal(ns.find((n) => n.key === "send").loading, true);
+  assert.ok(!ns.find((n) => n.key === "typing").hidden);
+  assert.deepEqual(ns.find((n) => n.key === "send").onPressed.ui, [{ show: "typing" }]);
+});
+
+test("tic reply guarda la respuesta, quita pendiente y oculta typing; luego suggest con idioma", async () => {
+  const sent = [];
+  install(async (url, o) => { sent.push(JSON.parse(o.body)); return ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "r" } }] } : { data: { data: ["q"] } }); });
+  const { state } = await startTurn(S(), "hola", true);
+  await runTurn(state);
+  assert.equal(state.pending, undefined);
+  assert.equal(state.ui.hidden.typing, true);
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "suggest" });
+  assert.ok(nodes(chatView(state)).find((n) => n.key === "typing").hidden);
+  await runSuggest(state);
+  const body = sent.at(-1);
+  assert.equal(body.messages[0].role, "system");
+  assert.match(body.messages[0].content[0].text, /español/);
+  assert.equal(everyOf(state), undefined);
+  assert.deepEqual(convStore.load("c1").suggests, ["q"]);
+});
+
+test("getSecret falla: burbuja de error y sin pendiente", async () => {
+  install(async () => null);
+  globalThis.kino.storage.set("vaultSecret", null);
+  globalThis.kino.vault = { get: async () => { throw { code: "not_member" }; } };
+  const { state } = await startTurn(S(), "hola", true);
+  assert.equal(state.pending, undefined);
+  assert.ok(convStore.load("c1").messages.at(-1).error);
+});
+
+test("encabezado: nombre siempre; hueco del Cerrar solo en inmersivo", () => {
+  install(async () => null);
+  assert.ok(nodes(chatView(S())).some((n) => n.key === "hd-name"));
+  assert.ok(!nodes(chatView(S())).some((n) => n.key === "hd-close"));
+  assert.ok(nodes(chatView(S(), { caps: ["immersive"], insets: { top: 37 } })).some((n) => n.key === "hd-close"));
 });
 
 test("historial vive en storage, no en state", async () => {

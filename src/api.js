@@ -70,8 +70,10 @@ export async function chat(secret, prompt, model, history = []) {
   return text;
 }
 
-export async function suggest(secret, answerText, model) {
-  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("assistant", answerText)], model });
+// The service answers in the language of a leading system message (it defaults to English without one).
+export async function suggest(secret, answerText, model, lang = "es") {
+  const ask = lang === "en" ? "Write the suggested questions in English." : "Escribe las preguntas sugeridas en español.";
+  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("system", ask), msg("assistant", answerText)], model });
   const list = json.data && json.data.data;
   return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
 }

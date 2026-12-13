@@ -1,6 +1,6 @@
 import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
-import { chatView, onSend, runTurn } from "./chat.js";
+import { chatView, startTurn, runTurn, runSuggest, everyOf } from "./chat.js";
 import { assistantView, pickPrompt } from "./assistant.js";
 import { isEs } from "./strings.js";
 import { isImmersive } from "./ui.js";
@@ -16,15 +16,12 @@ export async function screen({ state = {}, ...ctx } = {}) {
   return {
     type: "Scaffold", key: "root", ...(isImmersive(ctx) ? { immersive: true } : {}),
     body: v.body,
+    ...(everyOf(state) ? { every: everyOf(state) } : {}),
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
       { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" },
     ] },
   };
-}
-
-async function turn(state, text) {
-  try { return await runTurn(state, text); } catch (e) { return { state }; }
 }
 
 export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
@@ -37,19 +34,15 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "model": if (MODEL_LABELS.includes(v)) { state.model = v; kino.storage.set("model", v); } return { state: init(state) };
     case "share": return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat": init(state); kino.storage.remove("conv:" + state.convId); return { state };
-    case "send": {
+    case "reply": try { return await runTurn(state); } catch (e) { delete state.pending; return { state }; }
+    case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
+    case "send": case "followup": case "retry": {
       init(state);
-      const text = String(value ?? state.inputs?.msg ?? "").trim();
-      if (!text) return { state };
-      await onSend(state, text);
-      const out = await turn(state, text);
-      return { state: { ...out.state, inputs: { ...state.inputs, msg: "" } } };
-    }
-    case "followup": case "retry": {
-      init(state);
-      if (!v) return { state };
-      if (name === "followup") await onSend(state, String(v));
-      return turn(state, String(v));
+      const text = String(name === "send" ? value ?? state.inputs?.msg ?? "" : v ?? "").trim();
+      if (!text || state.pending) { state.ui = { ...state.ui, hidden: { ...state.ui?.hidden, typing: !state.pending } }; return { state }; }
+      const out = await startTurn(state, text, name !== "retry");
+      if (name === "send") out.state.inputs = { ...state.inputs, msg: "" };
+      return out;
     }
     case "asPick": {
       init(state);

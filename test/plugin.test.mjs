@@ -32,6 +32,7 @@ test("tras pwEnter: chat con NavigationBar; send deja la respuesta del bot", asy
   const ns = nodes(await screen({ state }));
   assert.ok(ns.some((n) => n.type === "NavigationBar"));
   ({ state } = await screenEvent({ name: "send", value: "hi", state }));
+  ({ state } = await screenEvent({ name: "reply", state }));
   const texts = nodes(await screen({ state })).filter((n) => n.type === "Text").map((n) => n.text);
   assert.ok(texts.includes("hola!"));
 });
@@ -50,9 +51,18 @@ const convOf = (m) => JSON.parse(m.get("conv:main"));
 test("send sin value usa state.inputs.msg y vacia el campo", async () => {
   const m = install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "**r**" } }] } : { data: { data: [] } }));
   const { screenEvent } = await import("../src/plugin.js");
-  const { state } = await screenEvent({ name: "send", state: { inputs: { msg: " hola " } } });
+  let calls = 0;
+  const f = globalThis.kino.fetch; globalThis.kino.fetch = async (...a) => { calls++; return f(...a); };
+  let { state } = await screenEvent({ name: "send", state: { inputs: { msg: " hola " } } });
   assert.equal(state.inputs.msg, "");
+  assert.equal(calls, 0);
+  assert.deepEqual(state.pending, { text: "hola" });
+  assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola"]);
+  ({ state } = await screenEvent({ name: "reply", state }));
   assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola", "r"]);
+  assert.equal(state.pending, undefined);
+  const { screen } = await import("../src/plugin.js");
+  assert.deepEqual((await screen({ state: { pending: { text: "z" } } })).every, { ms: 1000, event: "reply" });
 });
 
 test("asPick prellena inputs.msg y no llama a fetch", async () => {
@@ -77,14 +87,15 @@ test("tras muchos turnos se guardan maximo 40 mensajes", async () => {
   const m = install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "r" } }] } : { data: { data: [] } }));
   const { screenEvent } = await import("../src/plugin.js");
   let state = {};
-  for (let i = 0; i < 30; i++) ({ state } = await screenEvent({ name: "send", value: "q" + i, state }));
+  for (let i = 0; i < 30; i++) { ({ state } = await screenEvent({ name: "send", value: "q" + i, state })); ({ state } = await screenEvent({ name: "reply", state })); }
   assert.equal(convOf(m).messages.length, 40);
 });
 
 test("401 borra vaultSecret y muestra mensaje amable", async () => {
   const m = install(async () => ({ ok: false, status: 401, json: async () => ({}) }));
   const { screenEvent } = await import("../src/plugin.js");
-  await screenEvent({ name: "send", value: "hi", state: {} });
+  const { state } = await screenEvent({ name: "send", value: "hi", state: {} });
+  await screenEvent({ name: "reply", state });
   assert.equal(m.has("vaultBlob"), false);
   assert.match(convOf(m).messages.at(-1).text, /no está disponible/);
 });

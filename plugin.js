@@ -65,8 +65,9 @@ async function chat(secret, prompt, model, history = []) {
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;
 }
-async function suggest(secret, answerText, model) {
-  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("assistant", answerText)], model });
+async function suggest(secret, answerText, model, lang = "es") {
+  const ask = lang === "en" ? "Write the suggested questions in English." : "Escribe las preguntas sugeridas en espa\xF1ol.";
+  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("system", ask), msg("assistant", answerText)], model });
   const list = json.data && json.data.data;
   return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
 }
@@ -263,7 +264,7 @@ function emptyView() {
     { type: "Image", key: "empty-logo", url: LOGO, alt: "ClaudIA", aspect: "1:1", w: 96, h: 96, radius: "large" },
     { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: "Hola, soy ClaudIA", textEn: "Hi, I'm ClaudIA" },
     { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: "\xBFEn qu\xE9 te ayudo hoy?", textEn: "How can I help you today?" },
-    { type: "GridView", key: "empty-grid", columns: 2, gap: 8, children: CARDS.map(([es, en, icon], i) => ({ type: "Card", key: "start-" + i, variant: "outlined", padding: 12, onTap: { event: "followup", arg: q[i], timeoutMs: 3e4 }, children: [
+    { type: "GridView", key: "empty-grid", columns: 2, gap: 8, children: CARDS.map(([es, en, icon], i) => ({ type: "Card", key: "start-" + i, variant: "outlined", padding: 12, h: 96, onTap: follow(q[i]), children: [
       { type: "Column", key: "start-c" + i, gap: 8, children: [
         { type: "Icon", key: "start-i" + i, name: icon, color: "primary" },
         { type: "Text", key: "start-t" + i, style: "p", bold: true, text: es, textEn: en }
@@ -271,6 +272,8 @@ function emptyView() {
     ] })) }
   ] };
 }
+var SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 3e4 };
+var follow = (arg) => ({ event: "followup", arg, ui: [{ show: "typing" }], timeoutMs: 3e4 });
 function bubble(m, i, tv) {
   const mine = m.role === "user";
   const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
@@ -286,37 +289,50 @@ function bubble(m, i, tv) {
     children: texts
   };
   const kids = [card];
-  if (m.at) kids.push({ type: "Text", key: "time-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "relative", alignSelf: mine ? "end" : "start" });
-  if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, timeoutMs: 3e4 } });
-  else if (!mine) {
-    const acts = [];
-    if (canCopy(m.text)) acts.push({ type: "IconButton", key: "copy-" + i, icon: "copy", labelText: "Copiar", labelTextEn: "Copy", tooltip: "Copiar", tooltipEn: "Copy", onPressed: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
-    if (!tv) acts.push({ type: "IconButton", key: "share-" + i, icon: "share", labelText: "Compartir", labelTextEn: "Share", tooltip: "Compartir como imagen", tooltipEn: "Share as image", onPressed: { event: "share", arg: String(i) } });
-    if (acts.length) kids.push({ type: "Row", key: "acts-" + i, children: acts });
+  if (!mine && !m.error) {
+    const items = [];
+    if (canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
+    if (!tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
+    if (items.length) {
+      const open = { ui: [{ open: "menu-" + i }] };
+      card.onTap = open;
+      card.onLongPress = open;
+      kids.push({ type: "PopupMenuButton", key: "menu-" + i, anchor: "bubble-" + i, items });
+    }
   }
-  if (mine) return { type: "Column", key: "row-" + i, crossAxisAlignment: "end", padding: { x: 12, y: 4 }, children: kids };
+  if (m.at) kids.push({ type: "Text", key: "time-" + i, style: "caption", color: "muted", time: m.at, timeFormat: "relative", alignSelf: mine ? "end" : "start" });
+  if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, ui: [{ show: "typing" }], timeoutMs: 3e4 } });
+  if (mine) return { type: "Row", key: "row-" + i, justify: "end", padding: { x: 12, y: 4 }, children: [
+    { type: "Column", key: "col-" + i, crossAxisAlignment: "end", children: kids }
+  ] };
   return { type: "Row", key: "row-" + i, crossAxisAlignment: "start", gap: 8, padding: { x: 12, y: 4 }, children: [
     { type: "CircleAvatar", key: "av-" + i, image: LOGO, radius: 16, labelText: "ClaudIA" },
     { type: "Column", key: "col-" + i, weight: 1, crossAxisAlignment: "start", children: kids }
   ] };
 }
+var typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
+  { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 16, labelText: "ClaudIA" },
+  { type: "CircularProgressIndicator", key: "typing-ld" },
+  { type: "Text", key: "typing-t", style: "caption", color: "muted", text: "ClaudIA est\xE1 escribiendo\u2026", textEn: "ClaudIA is typing\u2026" }
+] });
+var everyOf = (state) => state.pending ? { ms: 1e3, event: "reply" } : state.needSuggest ? { ms: 1e3, event: "suggest" } : void 0;
 function chatView(state, ctx = {}) {
   const { messages, suggests } = convStore.load(state.convId);
   const tv = ctx.device === "tv";
   const imm = isImmersive(ctx);
   const children = messages.map((m, i) => bubble(m, i, tv));
-  if (messages.length && messages[messages.length - 1].role === "bot") {
-    suggests.forEach((s, i) => children.push({ type: "Card", key: "sg-" + i, variant: "outlined", padding: 12, margin: { x: 12, y: 4 }, onTap: { event: "followup", arg: s, timeoutMs: 3e4 }, children: [
-      { type: "Row", key: "sg-r" + i, gap: 8, crossAxisAlignment: "center", children: [{ type: "Icon", key: "sg-i" + i, name: "magic", color: "primary" }, { type: "Text", key: "sg-t" + i, weight: 1, text: s }] }
-    ] }));
+  if (messages.length && messages[messages.length - 1].role === "bot" && suggests.length && !state.pending) {
+    children.push({ type: "SingleChildScrollView", key: "sg-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "sg-row", gap: 8, children: suggests.map((s, i) => ({ type: "Card", key: "sg-" + i, variant: "outlined", padding: 8, w: 200, onTap: follow(s), children: [
+      { type: "Text", key: "sg-t" + i, style: "caption", maxLines: 2, text: s }
+    ] })) } });
   }
   const head = [
-    { type: "CircleAvatar", key: "hd-av", image: LOGO, radius: 20, labelText: "ClaudIA" },
+    { type: "CircleAvatar", key: "hd-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
     { type: "Column", key: "hd-col", weight: 1, crossAxisAlignment: "start", children: [
-      ...imm ? [{ type: "Text", key: "hd-name", style: "h5", bold: true, text: "ClaudIA" }] : [],
+      { type: "Text", key: "hd-name", style: "p", bold: true, text: "ClaudIA" },
       { type: "TextButton", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } }
     ] },
-    ...messages.length ? [{ type: "IconButton", key: "newchat", icon: "refresh", labelText: "Nueva conversaci\xF3n", labelTextEn: "New chat", tooltip: "Nueva conversaci\xF3n", tooltipEn: "New chat", onPressed: { event: "newChat" }, confirm: "\xBFBorrar esta conversaci\xF3n?", confirmEn: "Delete this conversation?" }] : [],
+    ...messages.length ? [{ type: "TextButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" }, confirm: "\xBFBorrar esta conversaci\xF3n?", confirmEn: "Delete this conversation?" }] : [],
     ...imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []
   ];
   return {
@@ -327,19 +343,11 @@ function chatView(state, ctx = {}) {
       { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: head },
       { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
       { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items: children, empty: emptyView() },
-      { type: "Row", key: "input-row", padding: 8, children: [
-        {
-          type: "TextField",
-          key: "msg",
-          weight: 1,
-          hint: "Escribe un mensaje",
-          hintEn: "Type a message",
-          trailingIcon: "send",
-          trailingLabel: "Enviar",
-          trailingLabelEn: "Send",
-          onTrailingTap: { event: "send", timeoutMs: 3e4 },
-          onSubmitted: { event: "send", timeoutMs: 3e4 }
-        }
+      typingBubble(state.pending),
+      // outside the list: it must exist while the list still draws its `empty`
+      { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
+        { type: "TextField", key: "msg", weight: 1, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: !!state.pending, onPressed: SEND }
       ] }
     ] }
   };
@@ -351,40 +359,73 @@ async function onSend(state, text) {
   convStore.save(state.convId, d);
   return { state };
 }
-async function runTurn(state, text) {
-  const t0 = Date.now();
+var hide = (state) => {
+  state.ui = { ...state.ui, hidden: { ...state.ui && state.ui.hidden, typing: true } };
+};
+async function startTurn(state, text, push) {
+  if (push) await onSend(state, text);
+  try {
+    await getSecret();
+    state.pending = { text };
+    state.needSuggest = false;
+  } catch (e) {
+    fail2(state, text, e);
+  }
+  return { state };
+}
+function fail2(state, text, e) {
+  if (e && e.code === "unauthorized") clearSecret();
+  const net = e && e.code === "network";
   const d = convStore.load(state.convId);
   d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
-  const history = d.messages.filter((m) => !m.error);
-  const last = history[history.length - 1];
-  if (last && last.role === "user" && last.text === text) history.pop();
+  d.messages.push({
+    role: "bot",
+    error: true,
+    retry: text,
+    at: Date.now(),
+    text: net ? "Sin conexi\xF3n. Revisa tu internet e int\xE9ntalo de nuevo." : "ClaudIA no est\xE1 disponible en este momento. Int\xE9ntalo de nuevo.",
+    textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again."
+  });
+  convStore.save(state.convId, d);
+  delete state.pending;
+  hide(state);
+}
+async function runTurn(state, text = state.pending && state.pending.text) {
+  if (!text) {
+    delete state.pending;
+    hide(state);
+    return { state };
+  }
   try {
+    const d = convStore.load(state.convId);
+    d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
+    const history = d.messages.filter((m) => !m.error);
+    const last = history[history.length - 1];
+    if (last && last.role === "user" && last.text === text) history.pop();
     const { jwtSecret } = await getSecret();
-    const model = MODELS[state.model];
-    const reply = (await chat(jwtSecret, text, model, history.slice(-20))).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20))).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(state.convId, d);
-    if (Date.now() - t0 < 15e3) {
-      try {
-        d.suggests = await suggest(jwtSecret, reply, model);
-      } catch (e) {
-        d.suggests = [];
-      }
-    }
+    delete state.pending;
+    state.needSuggest = true;
+    hide(state);
   } catch (e) {
-    if (e && e.code === "unauthorized") clearSecret();
-    const net = e && e.code === "network";
-    d.messages.push({
-      role: "bot",
-      error: true,
-      retry: text,
-      at: Date.now(),
-      text: net ? "Sin conexi\xF3n. Revisa tu internet e int\xE9ntalo de nuevo." : "ClaudIA no est\xE1 disponible en este momento. Int\xE9ntalo de nuevo.",
-      textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again."
-    });
+    fail2(state, text, e);
   }
-  convStore.save(state.convId, d);
+  return { state };
+}
+async function runSuggest(state) {
+  state.needSuggest = false;
+  try {
+    const d = convStore.load(state.convId);
+    const last = d.messages[d.messages.length - 1];
+    if (!last || last.role !== "bot" || last.error) return { state };
+    const { jwtSecret } = await getSecret();
+    d.suggests = await suggest(jwtSecret, last.text, MODELS[state.model], isEs() ? "es" : "en");
+    convStore.save(state.convId, d);
+  } catch (e) {
+  }
   return { state };
 }
 
@@ -479,18 +520,12 @@ async function screen({ state = {}, ...ctx } = {}) {
     key: "root",
     ...isImmersive(ctx) ? { immersive: true } : {},
     body: v.body,
+    ...everyOf(state) ? { every: everyOf(state) } : {},
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
       { key: "assistant", icon: "list", label: "Asistente", labelEn: "Assistant" }
     ] }
   };
-}
-async function turn(state, text) {
-  try {
-    return await runTurn(state, text);
-  } catch (e) {
-    return { state };
-  }
 }
 async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   const v = arg ?? value;
@@ -518,20 +553,32 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       init(state);
       kino.storage.remove("conv:" + state.convId);
       return { state };
-    case "send": {
-      init(state);
-      const text = String(value ?? state.inputs?.msg ?? "").trim();
-      if (!text) return { state };
-      await onSend(state, text);
-      const out = await turn(state, text);
-      return { state: { ...out.state, inputs: { ...state.inputs, msg: "" } } };
-    }
+    case "reply":
+      try {
+        return await runTurn(state);
+      } catch (e) {
+        delete state.pending;
+        return { state };
+      }
+    case "suggest":
+      try {
+        return await runSuggest(state);
+      } catch (e) {
+        state.needSuggest = false;
+        return { state };
+      }
+    case "send":
     case "followup":
     case "retry": {
       init(state);
-      if (!v) return { state };
-      if (name === "followup") await onSend(state, String(v));
-      return turn(state, String(v));
+      const text = String(name === "send" ? value ?? state.inputs?.msg ?? "" : v ?? "").trim();
+      if (!text || state.pending) {
+        state.ui = { ...state.ui, hidden: { ...state.ui?.hidden, typing: !state.pending } };
+        return { state };
+      }
+      const out = await startTurn(state, text, name !== "retry");
+      if (name === "send") out.state.inputs = { ...state.inputs, msg: "" };
+      return out;
     }
     case "asPick": {
       init(state);
