@@ -681,8 +681,8 @@ function movieCard(c, i, j) {
           key: `mv-go-${i}-${j}`,
           variant: "primary",
           icon: "play",
-          labelText: "Reproducir",
-          labelTextEn: "Play",
+          labelText: "Ep. 1",
+          labelTextEn: "Ep. 1",
           onPressed: { go: { episode: { origin: c.play.origin, ref: c.play.ref, season: 1, episode: 1, ...c.play.id ? { id: c.play.id } : {}, title: c.title.slice(0, 200) } } }
         } : { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver", labelTextEn: "Watch", onPressed: open }
       ] }

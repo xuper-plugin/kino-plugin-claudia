@@ -155,7 +155,7 @@ test("serie que tiene un plugin: Reproducir abre su capítulo 1 con go.episode e
   convStore.save("S", { messages: [{ role: "user", text: "q", at: 1 }, { role: "bot", text: "r", at: 2, cards: [card, { tmdb: 4, kind: "movie", title: "Mad Max" }] }], suggests: [] });
   const ns = nodes(chatView({ convId: "S", model: "GPT-4o" }, {}));
   const play = ns.find((n) => n.key === "mv-go-1-0");
-  assert.equal(play.labelText, "Reproducir");
+  assert.equal(play.labelText, "Ep. 1");
   assert.deepEqual(play.onPressed.go.episode, { origin: "xuper-plugin/kino-plugin-latino", ref: "/serie/breaking-bad", season: 1, episode: 1, id: "bb-1", title: "Breaking Bad" });
   assert.equal(ns.find((n) => n.key === "mv-go-1-1").labelText, "Ver");
 });
