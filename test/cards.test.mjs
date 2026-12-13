@@ -70,6 +70,12 @@ test("resolveCards: TMDB en el idioma de la app + etiquetas; sin kino.tmdb o sin
   assert.deepEqual(await resolveCards([{ q: "x" }]), []);
 });
 
+test("resolveCards: kino.sleep de Kino solo acepta 0..5000 ms y aun así salen las tarjetas", async () => {
+  const sleep = async (ms) => { if (ms > 5000) throw new Error("invalid_request"); await new Promise((r) => setTimeout(r, 0)); };
+  install({ tmdb: async () => { await new Promise((r) => setTimeout(r, 5)); return SEARCH; }, sleep });
+  assert.equal((await resolveCards([{ q: "Mad Max", year: 2015 }])).length, 1);
+});
+
 test("el tic cards guarda las tarjetas en SU conversación aunque la persona esté en otra", async () => {
   install();
   convStore.save("A", { messages: [{ role: "user", text: "q", at: 1 }, { role: "bot", text: "r", at: 2, titles: [{ q: "Mad Max", year: 2015 }] }], suggests: [] });

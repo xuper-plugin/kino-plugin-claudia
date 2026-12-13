@@ -49,7 +49,9 @@ export function matchPlugins(card, entries) {
   return names;
 }
 
-const within = (p, ms) => (typeof kino.sleep === "function" ? Promise.race([p, Promise.resolve(kino.sleep(ms)).then(() => null)]) : p);
+// kino.sleep takes 0..5000 ms: wait in steps; a refused sleep only drops the time limit, never the card.
+const wait = async (ms) => { for (; ms > 0; ms -= 5000) await kino.sleep(Math.min(ms, 5000)); return null; };
+const within = (p, ms) => (typeof kino.sleep === "function" ? Promise.race([p, wait(ms).catch(() => p)]) : p);
 
 /** Resolves parsed titles into cards (TMDB + the user's plugin doors), in parallel and never throwing. Each title under 12 s (the tic has 20). */
 export async function resolveCards(titles) {
