@@ -1,5 +1,5 @@
 // Assistant tab: curated prompt templates. Tapping one fires asPick with arg "<categoryId>:<index>".
-import { isImmersive, topSpace, pic } from "./ui.js";
+import { isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
 const P = (title, titleEn, text, textEn) => ({ title, titleEn, text, textEn });
 
 export const CATEGORIES = [
@@ -77,6 +77,7 @@ export function catView(id, ctx = {}) {
       ...(isImmersive(ctx) ? [{ type: "SizedBox", key: "cat-close", w: 48 }] : []),
     ] },
     { type: "SingleChildScrollView", key: "cat-scroll", weight: 1, children: [grid(c, 99)] },
+    ...bottomSpace(ctx, "cat-bottom"),
   ] } };
 }
 

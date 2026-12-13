@@ -2,7 +2,7 @@
 import { MODEL_LABELS } from "./api.js";
 import { HOME_CATS } from "./assistant.js";
 import { listConvs } from "./convs.js";
-import { isImmersive, topSpace, pic } from "./ui.js";
+import { isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
 
 const RECENT = 4;
 const twin = (es, en) => ({ text: es, textEn: en });
@@ -28,7 +28,7 @@ export function homeView(state, ctx = {}) {
   const children = [
     ...(imm ? [topSpace(ctx, "home-top")] : []),
     { type: "Row", key: "home-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
-      { type: "TextButton", key: "home-model", labelText: state.model + " ▾", onPressed: { ui: [{ open: "home-model-menu" }] } },
+      { type: "Button", variant: "secondary", key: "home-model", labelText: state.model + " ▾", onPressed: { ui: [{ open: "home-model-menu" }] } },
       { type: "SizedBox", key: "home-sp", weight: 1 },
       { type: "IconButton", key: "home-hist", icon: "list", labelText: "Conversaciones", labelTextEn: "Conversations", onPressed: { event: "history" } },
       ...(imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []),
@@ -36,7 +36,7 @@ export function homeView(state, ctx = {}) {
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
     { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin("¿En qué te ayudo hoy?", "How can I help you today?") },
     { type: "Row", key: "home-input", padding: { x: 12, y: 4 }, crossAxisAlignment: "center", gap: 8, children: [
-      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2000, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
+      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 30000 } },
       { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 30000 } },
     ] },
     { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => (
@@ -68,5 +68,6 @@ export function historyView(ctx = {}) {
     { type: "SingleChildScrollView", key: "hist-scroll", weight: 1, children: [
       { type: "GridView", key: "hist-grid", columns: 2, gap: 8, padding: { x: 12, y: 4 }, children: listConvs().map(convCard) },
     ] },
+    ...bottomSpace(ctx, "hist-bottom"),
   ] } };
 }

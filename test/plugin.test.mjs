@@ -61,7 +61,7 @@ test("send sin value usa state.inputs.msg y vacia el campo", async () => {
   assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola"]);
   ({ state } = await screenEvent({ name: "reply", state }));
   assert.deepEqual(convOf(m).messages.map((x) => x.text), ["hola", "r"]);
-  assert.equal(state.pending, undefined);
+  assert.ok(!state.pending);
   const { screen } = await import("../src/plugin.js");
   assert.deepEqual((await screen({ state: { pending: { text: "z" } } })).every, { ms: 1000, event: "reply" });
 });

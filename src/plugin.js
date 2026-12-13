@@ -30,7 +30,7 @@ export async function screen({ state = {}, route, ...ctx } = {}) {
   };
 }
 
-const fresh = (state) => { state.convId = newId(); delete state.reveal; };
+const fresh = (state) => { state.convId = newId(); state.reveal = null; };
 
 export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   const v = arg ?? value;
@@ -43,11 +43,11 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "history": return { state: init(state), route: { push: "history" } };
     case "openCat": return { state: init(state), route: { push: "cat", params: { id: String(v) } } };
     case "asFilter": state.filter = v === "all" || pickPrompt(v + ":0") ? v : "all"; return { state: init(state) };
-    case "openConv": init(state); if (listConvs().some((e) => e.id === v)) { state.convId = v; delete state.reveal; return openChat(state); } return { state };
+    case "openConv": init(state); if (listConvs().some((e) => e.id === v)) { state.convId = v; state.reveal = null; return openChat(state); } return { state };
     case "model": if (MODEL_LABELS.includes(v)) { state.model = v; kino.storage.set("model", v); } return { state: init(state) };
     case "share": return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat": init(state); fresh(state); state.inputs = { ...state.inputs, msg: "" }; return { state };
-    case "reply": try { return await runTurn(state); } catch (e) { delete state.pending; return { state }; }
+    case "reply": try { return await runTurn(state); } catch (e) { state.pending = null; return { state }; }
     case "reveal": return revealStep(state);
     case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
     case "regen": init(state); return regen(state);

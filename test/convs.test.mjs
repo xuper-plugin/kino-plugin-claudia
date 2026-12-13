@@ -142,3 +142,41 @@ test("pendiente atado a su conversación: en B no hay «escribiendo…» ni load
   assert.deepEqual(convStore.load("A").suggests, ["sug"]);
   assert.deepEqual(convStore.load("B").suggests, []);
 });
+
+// Kino merges an answer's state key by key and ONLY a null deletes a key (a missing key keeps its old value).
+const kinoMerge = (cur, patch) => {
+  const out = { ...cur };
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v === null) delete out[k];
+    else if (v && typeof v === "object" && !Array.isArray(v) && out[k] && typeof out[k] === "object") out[k] = kinoMerge(out[k], v);
+    else out[k] = v;
+  }
+  return out;
+};
+
+test("ciclo completo con la mezcla de estado de Kino: send → reply → reveal → suggest termina sin timer y con UNA respuesta", async () => {
+  let chats = 0;
+  const reply = "Primera frase. Segunda frase. Tercera frase. " + "Relleno largo. ".repeat(40);
+  install(async (url) => { if (url.endsWith("chatCustom")) { chats++; return ok({ choices: [{ message: { content: reply } }] }); } return ok({ data: { data: ["s"] } }); });
+  const { screenEvent } = await import("../src/plugin.js");
+  const { everyOf } = await import("../src/chat.js");
+  let state = { convId: "K", model: "GPT-4o", tab: "chat" };
+  const apply = async (name, extra = {}) => {
+    const out = await screenEvent({ name, state: structuredClone(state), ...extra });
+    state = kinoMerge(state, out.state);
+  };
+  await apply("send", { value: "hola" });
+  assert.deepEqual(everyOf(state), { ms: 1000, event: "reply" });
+  for (let i = 0; i < 12 && everyOf(state); i++) await apply(everyOf(state).event);
+  assert.equal(everyOf(state), undefined);
+  assert.equal(chats, 1);
+  assert.deepEqual(convStore.load("K").messages.map((m) => m.role), ["user", "bot"]);
+  assert.deepEqual(convStore.load("K").suggests, ["s"]);
+  // y un error también termina
+  install(async () => { throw new Error("offline"); });
+  state = { convId: "E", model: "GPT-4o", tab: "chat" };
+  await apply("send", { value: "hola" });
+  for (let i = 0; i < 5 && everyOf(state); i++) await apply(everyOf(state).event);
+  assert.equal(everyOf(state), undefined);
+  assert.equal(convStore.load("E").messages.filter((m) => m.error).length, 1);
+});

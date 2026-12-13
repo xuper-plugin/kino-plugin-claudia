@@ -11,3 +11,8 @@ const ICON_BASE = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-cl
 export const iconUrl = (name) => ICON_BASE + name + ".png";
 // Our own colored icon (a PNG in icons/); size must be on Kino's scale.
 export const pic = (key, name, size = 40, extra = {}) => ({ type: "Image", key, url: iconUrl(name), alt: "", aspect: "1:1", w: size, h: size, ...extra });
+// Spacer over the system gesture/navigation bar (immersive screens without Kino's NavigationBar; with one Kino lifts it already).
+export const bottomSpace = (ctx, key) => {
+  const b = (ctx && ctx.insets && ctx.insets.bottom) || 0;
+  return isImmersive(ctx) && b > 0 ? [{ type: "SizedBox", key, h: SIZES.find((s) => s >= b) || 96 }] : [];
+};

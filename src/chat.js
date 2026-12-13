@@ -2,7 +2,7 @@
 import { MODELS, MODEL_LABELS, chat, suggest } from "./api.js";
 import { getSecret, clearSecret } from "./vault.js";
 import { isEs } from "./strings.js";
-import { LOGO, isImmersive, topSpace, pic } from "./ui.js";
+import { LOGO, isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
 import { convStore } from "./convs.js";
 
 export { convStore };
@@ -38,22 +38,27 @@ const STARTS = [
   ["Algo para ver en familia", "para esta noche", "Recomiéndame 5 películas para ver en familia esta noche.", "Something for the family", "for tonight", "Recommend 5 movies to watch as a family tonight."],
 ];
 
+// Empty chat: the model's greeting, centered in the free space (a plain Column: a ListView's `empty` is not stretched to the width).
 function emptyView(model) {
   const [es, en] = MODEL_LINE[model] || ["", ""];
   const i = Math.max(0, MODEL_LABELS.indexOf(model));
-  const q = isEs();
-  return { type: "Column", key: "empty", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
-    pic("empty-logo", "model-" + (i + 1), 96),
-    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: `¡${model} ya está activo!`, textEn: `${model} is now active!` },
-    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: es, textEn: en },
-    { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => (
-      { type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
-        { type: "Column", key: "start-c" + n, gap: 4, children: [
-          { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
-          { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] },
-        ] },
-      ] })) } },
+  return { type: "Column", key: "msgs", weight: 1, mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
+    pic("empty-logo", "model-" + (i + 1), 80),
+    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", alignSelf: "stretch", text: `¡${model} ya está activo!`, textEn: `${model} is now active!` },
+    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", alignSelf: "stretch", text: es, textEn: en },
   ] };
+}
+
+// Starter cards: always right above the input while the chat is empty (outside the centered greeting, so they never fall off the height).
+function startsStrip() {
+  const q = isEs();
+  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => (
+    { type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
+      { type: "Column", key: "start-c" + n, gap: 4, children: [
+        { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
+        { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] },
+      ] },
+    ] })) } };
 }
 
 const SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 30000 };
@@ -66,7 +71,7 @@ export const revealPlan = (text) => { const n = Math.min(5, Math.max(2, Math.cei
 export const shownText = (text, step, steps) => { const p = parts(text); return p.slice(0, Math.ceil(p.length * step / steps)).join(""); };
 export function revealStep(state) {
   const r = state.reveal;
-  if (r && ++r.step >= r.steps) delete state.reveal;
+  if (r && ++r.step >= r.steps) state.reveal = null;
   return { state };
 }
 
@@ -142,8 +147,8 @@ export function chatView(state, ctx = {}) {
   }
   const head = [
     { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atrás", labelTextEn: "Back", onPressed: { event: "back" } },
-    { type: "Text", key: "hd-name", style: "p", bold: true, weight: 1, text: "ClaudIA" },
-    { type: "TextButton", key: "model-btn", labelText: state.model + " ▾", onPressed: { ui: [{ open: "model-menu" }] } },
+    { type: "Text", key: "hd-name", style: "h5", bold: true, weight: 1, text: "ClaudIA" },
+    { type: "Button", variant: "secondary", key: "model-btn", labelText: state.model + " ▾", onPressed: { ui: [{ open: "model-menu" }] } },
     { type: "IconButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" } },
     ...(imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []),
   ];
@@ -153,12 +158,14 @@ export function chatView(state, ctx = {}) {
       ...(imm ? [topSpace(ctx, "hd-top")] : []),
       { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 4, padding: { x: 8, y: 4 }, children: head },
       { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
-      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items, empty: emptyView(state.model) },
+      messages.length ? { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items } : emptyView(state.model),
       typingBubble(mine), // outside the list: it must exist while the list still draws its `empty`
+      ...(messages.length ? [] : [startsStrip()]),
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, maxLength: 2000, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        { type: "TextField", key: "msg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
         { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND },
       ] },
+      ...bottomSpace(ctx, "in-bottom"),
     ] },
   };
 }
@@ -180,7 +187,7 @@ export async function startTurn(state, text, push) {
     await getSecret();
     state.pending = { text, convId: state.convId };
     state.needSuggest = false;
-    delete state.reveal;
+    state.reveal = null;
   } catch (e) {
     fail(state, text, e, state.convId);
   }
@@ -196,8 +203,8 @@ function fail(state, text, e, cid = state.convId) {
     text: net ? "Sin conexión. Revisa tu internet e inténtalo de nuevo." : "ClaudIA no está disponible en este momento. Inténtalo de nuevo.",
     textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again." });
   convStore.save(cid, d);
-  delete state.pending;
-  delete state.reveal;
+  state.pending = null;
+  state.reveal = null;
   hide(state);
 }
 
@@ -206,7 +213,7 @@ const SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are
 
 // The "reply" tic: one chat call; the pending turn always ends here, with the answer or a friendly error bubble.
 export async function runTurn(state, text = state.pending && state.pending.text) {
-  if (!text) { delete state.pending; hide(state); return { state }; }
+  if (!text) { state.pending = null; hide(state); return { state }; }
   const cid = (state.pending && state.pending.convId) || state.convId; // the answer goes where the question was asked
   try {
     const d = convStore.load(cid);
@@ -219,7 +226,7 @@ export async function runTurn(state, text = state.pending && state.pending.text)
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(cid, d);
-    delete state.pending;
+    state.pending = null;
     state.needSuggest = cid;
     const steps = revealPlan(reply);
     if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };

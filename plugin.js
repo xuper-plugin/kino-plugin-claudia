@@ -91,6 +91,10 @@ var topSpace = (ctx, key2) => {
 var ICON_BASE = "https://raw.githubusercontent.com/xuper-plugin/kino-plugin-claudia/main/icons/";
 var iconUrl = (name) => ICON_BASE + name + ".png";
 var pic = (key2, name, size = 40, extra = {}) => ({ type: "Image", key: key2, url: iconUrl(name), alt: "", aspect: "1:1", w: size, h: size, ...extra });
+var bottomSpace = (ctx, key2) => {
+  const b = ctx && ctx.insets && ctx.insets.bottom || 0;
+  return isImmersive(ctx) && b > 0 ? [{ type: "SizedBox", key: key2, h: SIZES.find((s) => s >= b) || 96 }] : [];
+};
 
 // src/welcome.js
 var KOFI = "https://ko-fi.com/xuperplugins";
@@ -317,18 +321,20 @@ var STARTS = [
 function emptyView(model) {
   const [es, en] = MODEL_LINE[model] || ["", ""];
   const i = Math.max(0, MODEL_LABELS.indexOf(model));
-  const q = isEs();
-  return { type: "Column", key: "empty", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
-    pic("empty-logo", "model-" + (i + 1), 96),
-    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", text: `\xA1${model} ya est\xE1 activo!`, textEn: `${model} is now active!` },
-    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", text: es, textEn: en },
-    { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => ({ type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
-      { type: "Column", key: "start-c" + n, gap: 4, children: [
-        { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
-        { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] }
-      ] }
-    ] })) } }
+  return { type: "Column", key: "msgs", weight: 1, mainAxisAlignment: "center", crossAxisAlignment: "center", padding: 16, gap: 12, children: [
+    pic("empty-logo", "model-" + (i + 1), 80),
+    { type: "Text", key: "empty-h", style: "h4", bold: true, textAlign: "center", alignSelf: "stretch", text: `\xA1${model} ya est\xE1 activo!`, textEn: `${model} is now active!` },
+    { type: "Text", key: "empty-p", style: "p", color: "muted", textAlign: "center", alignSelf: "stretch", text: es, textEn: en }
   ] };
+}
+function startsStrip() {
+  const q = isEs();
+  return { type: "SingleChildScrollView", key: "empty-scroll", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "empty-row", gap: 8, children: STARTS.map((c, n) => ({ type: "Card", key: "start-" + n, variant: "filled", radius: "large", padding: 12, w: 200, onTap: follow(q ? c[2] : c[5]), children: [
+    { type: "Column", key: "start-c" + n, gap: 4, children: [
+      { type: "Text", key: "start-t" + n, style: "p", bold: true, maxLines: 2, text: c[0], textEn: c[3] },
+      { type: "Text", key: "start-s" + n, style: "caption", color: "muted", maxLines: 2, text: c[1], textEn: c[4] }
+    ] }
+  ] })) } };
 }
 var SEND = { event: "send", ui: [{ show: "typing" }], timeoutMs: 3e4 };
 var follow = (arg) => ({ event: "followup", arg, ui: [{ show: "typing" }], timeoutMs: 3e4 });
@@ -343,7 +349,7 @@ var shownText = (text, step, steps) => {
 };
 function revealStep(state) {
   const r = state.reveal;
-  if (r && ++r.step >= r.steps) delete state.reveal;
+  if (r && ++r.step >= r.steps) state.reveal = null;
   return { state };
 }
 var btn = (key2, label, labelEn, icon, onPressed) => ({ type: "Button", variant: "secondary", key: key2, icon, labelText: label, labelTextEn: labelEn, onPressed });
@@ -418,8 +424,8 @@ function chatView(state, ctx = {}) {
   }
   const head = [
     { type: "IconButton", key: "back", icon: "arrow_back", labelText: "Atr\xE1s", labelTextEn: "Back", onPressed: { event: "back" } },
-    { type: "Text", key: "hd-name", style: "p", bold: true, weight: 1, text: "ClaudIA" },
-    { type: "TextButton", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } },
+    { type: "Text", key: "hd-name", style: "h5", bold: true, weight: 1, text: "ClaudIA" },
+    { type: "Button", variant: "secondary", key: "model-btn", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "model-menu" }] } },
     { type: "IconButton", key: "newchat", icon: "edit", labelText: "Nuevo chat", labelTextEn: "New chat", onPressed: { event: "newChat" } },
     ...imm ? [{ type: "SizedBox", key: "hd-close", w: 48 }] : []
   ];
@@ -430,13 +436,15 @@ function chatView(state, ctx = {}) {
       ...imm ? [topSpace(ctx, "hd-top")] : [],
       { type: "Row", key: "top-row", crossAxisAlignment: "center", gap: 4, padding: { x: 8, y: 4 }, children: head },
       { type: "PopupMenuButton", key: "model-menu", anchor: "model-btn", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
-      { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items, empty: emptyView(state.model) },
+      messages.length ? { type: "ListView", key: "msgs", weight: 1, stickToBottom: true, newItemsHint: true, items } : emptyView(state.model),
       typingBubble(mine),
       // outside the list: it must exist while the list still draws its `empty`
+      ...messages.length ? [] : [startsStrip()],
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
-        { type: "TextField", key: "msg", weight: 1, maxLength: 2e3, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
+        { type: "TextField", key: "msg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
         { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND }
-      ] }
+      ] },
+      ...bottomSpace(ctx, "in-bottom")
     ] }
   };
 }
@@ -456,7 +464,7 @@ async function startTurn(state, text, push) {
     await getSecret();
     state.pending = { text, convId: state.convId };
     state.needSuggest = false;
-    delete state.reveal;
+    state.reveal = null;
   } catch (e) {
     fail2(state, text, e, state.convId);
   }
@@ -476,15 +484,15 @@ function fail2(state, text, e, cid = state.convId) {
     textEn: net ? "No connection. Check your internet and try again." : "ClaudIA is not available right now. Please try again."
   });
   convStore.save(cid, d);
-  delete state.pending;
-  delete state.reveal;
+  state.pending = null;
+  state.reveal = null;
   hide(state);
 }
 var SYSTEM_ES = "Eres ClaudIA, un asistente de inteligencia artificial dentro de la app Kino. Eres experta en pel\xEDculas, series y anime, sin dejar de ayudar con cualquier otra cosa. Responde en espa\xF1ol, de forma clara y breve, salvo que la persona pida otra cosa.";
 var SYSTEM_EN = "You are ClaudIA, an AI assistant inside the Kino app. You are an expert in movies, series and anime, while still helping with anything else. Reply in English, clearly and briefly, unless the person asks otherwise.";
 async function runTurn(state, text = state.pending && state.pending.text) {
   if (!text) {
-    delete state.pending;
+    state.pending = null;
     hide(state);
     return { state };
   }
@@ -500,7 +508,7 @@ async function runTurn(state, text = state.pending && state.pending.text) {
     d.messages.push({ role: "bot", text: reply, at: Date.now() });
     d.suggests = [];
     convStore.save(cid, d);
-    delete state.pending;
+    state.pending = null;
     state.needSuggest = cid;
     const steps = revealPlan(reply);
     if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
@@ -604,7 +612,8 @@ function catView(id, ctx = {}) {
       { type: "Text", key: "cat-title", style: "h5", bold: true, weight: 1, ...twin(c.label, c.labelEn) },
       ...isImmersive(ctx) ? [{ type: "SizedBox", key: "cat-close", w: 48 }] : []
     ] },
-    { type: "SingleChildScrollView", key: "cat-scroll", weight: 1, children: [grid(c, 99)] }
+    { type: "SingleChildScrollView", key: "cat-scroll", weight: 1, children: [grid(c, 99)] },
+    ...bottomSpace(ctx, "cat-bottom")
   ] } };
 }
 function assistantView(state, ctx = {}) {
@@ -645,7 +654,7 @@ function homeView(state, ctx = {}) {
   const children = [
     ...imm ? [topSpace(ctx, "home-top")] : [],
     { type: "Row", key: "home-head", crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
-      { type: "TextButton", key: "home-model", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "home-model-menu" }] } },
+      { type: "Button", variant: "secondary", key: "home-model", labelText: state.model + " \u25BE", onPressed: { ui: [{ open: "home-model-menu" }] } },
       { type: "SizedBox", key: "home-sp", weight: 1 },
       { type: "IconButton", key: "home-hist", icon: "list", labelText: "Conversaciones", labelTextEn: "Conversations", onPressed: { event: "history" } },
       ...imm ? [{ type: "SizedBox", key: "home-close", w: 48 }] : []
@@ -653,7 +662,7 @@ function homeView(state, ctx = {}) {
     { type: "PopupMenuButton", key: "home-model-menu", anchor: "home-model", items: MODEL_LABELS.map((l) => ({ label: l, onTap: { event: "model", arg: l } })) },
     { type: "Text", key: "home-h", style: "h3", bold: true, padding: { x: 16, y: 8 }, ...twin2("\xBFEn qu\xE9 te ayudo hoy?", "How can I help you today?") },
     { type: "Row", key: "home-input", padding: { x: 12, y: 4 }, crossAxisAlignment: "center", gap: 8, children: [
-      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2e3, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
+      { type: "TextField", key: "homeMsg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe tu pregunta", hintEn: "Ask anything", onSubmitted: { event: "homeSend", timeoutMs: 3e4 } },
       { type: "IconButton", key: "home-send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "homeSend", timeoutMs: 3e4 } }
     ] },
     { type: "SingleChildScrollView", key: "home-cats", direction: "horizontal", padding: { x: 12, y: 4 }, child: { type: "Row", key: "home-cats-row", gap: 8, children: HOME_CATS.map((c) => ({ type: "Card", key: "hc-" + c.id, variant: "outlined", radius: "large", padding: 8, onTap: { event: "openCat", arg: c.id }, children: [
@@ -682,7 +691,8 @@ function historyView(ctx = {}) {
     ] },
     { type: "SingleChildScrollView", key: "hist-scroll", weight: 1, children: [
       { type: "GridView", key: "hist-grid", columns: 2, gap: 8, padding: { x: 12, y: 4 }, children: listConvs().map(convCard) }
-    ] }
+    ] },
+    ...bottomSpace(ctx, "hist-bottom")
   ] } };
 }
 
@@ -744,7 +754,7 @@ async function screen({ state = {}, route, ...ctx } = {}) {
 }
 var fresh = (state) => {
   state.convId = newId();
-  delete state.reveal;
+  state.reveal = null;
 };
 async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
   const v = arg ?? value;
@@ -773,7 +783,7 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       init(state);
       if (listConvs().some((e) => e.id === v)) {
         state.convId = v;
-        delete state.reveal;
+        state.reveal = null;
         return openChat(state);
       }
       return { state };
@@ -794,7 +804,7 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       try {
         return await runTurn(state);
       } catch (e) {
-        delete state.pending;
+        state.pending = null;
         return { state };
       }
     case "reveal":

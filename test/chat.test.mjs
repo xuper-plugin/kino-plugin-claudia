@@ -132,7 +132,7 @@ test("tic reply guarda la respuesta, quita pendiente y oculta typing; luego sugg
   install(async (url, o) => { sent.push(JSON.parse(o.body)); return ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "r" } }] } : { data: { data: ["q"] } }); });
   const { state } = await startTurn(S(), "hola", true);
   await runTurn(state);
-  assert.equal(state.pending, undefined);
+  assert.ok(!state.pending);
   assert.equal(state.ui.hidden.typing, true);
   assert.deepEqual(everyOf(state), { ms: 1000, event: "suggest" });
   assert.ok(nodes(chatView(state)).find((n) => n.key === "typing").hidden);
@@ -149,7 +149,7 @@ test("getSecret falla: burbuja de error y sin pendiente", async () => {
   globalThis.kino.storage.set("vaultSecret", null);
   globalThis.kino.vault = { get: async () => { throw { code: "not_member" }; } };
   const { state } = await startTurn(S(), "hola", true);
-  assert.equal(state.pending, undefined);
+  assert.ok(!state.pending);
   assert.ok(convStore.load("c1").messages.at(-1).error);
 });
 
@@ -244,7 +244,7 @@ test("efecto de escritura: se revela por pasos hasta el total y luego quedan chi
   assert.ok(prev > 0 && prev < reply.length);
   assert.ok(!nodes(chatView(state)).some((n) => n.key === "regen"));
   for (let i = 1; i < r.steps; i++) { revealStep(state); assert.ok(text().length >= prev); prev = text().length; }
-  assert.equal(state.reveal, undefined);
+  assert.ok(!state.reveal);
   assert.equal(text(), reply);
   assert.deepEqual(everyOf(state), { ms: 1000, event: "suggest" });
   assert.ok(nodes(chatView(state)).some((n) => n.key === "regen"));
@@ -258,23 +258,26 @@ test("un nuevo envío o cambiar de conversación muestra todo de inmediato", asy
   assert.ok(shown(s).length < "Uno. Dos. Tres. Cuatro.".length);
   assert.equal(shown({ ...s, convId: "c1", reveal: { ...s.reveal, conv: "otra" } }), "Uno. Dos. Tres. Cuatro.");
   await startTurn(s, "nueva", true);
-  assert.equal(s.reveal, undefined);
+  assert.ok(!s.reveal);
 });
 
 test("chat vacío: 4 tarjetas que mandan followup con pregunta completa", () => {
   install(async () => null);
-  const list = nodes(chatView(S())).find((n) => n.key === "msgs");
-  assert.equal(list.items.length, 0);
-  const cards = nodes(list.empty).filter((n) => n.type === "Card");
+  const tree = chatView(S());
+  const list = nodes(tree).find((n) => n.key === "msgs");
+  assert.equal(list.type, "Column"); // centrado, no un ListView
+  assert.equal(list.crossAxisAlignment, "center");
+  const strip = nodes(tree).find((n) => n.key === "empty-scroll"); // las tarjetas van aparte, justo sobre la entrada
+  const cards = nodes(strip).filter((n) => n.type === "Card");
   assert.equal(cards.length, 4);
   for (const c of cards) {
     assert.equal(c.onTap.event, "followup");
     assert.equal(c.onTap.timeoutMs, 30000);
     assert.ok(c.onTap.arg.length > 20 && !/\[/.test(c.onTap.arg));
   }
-  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").textEn, "GPT-4o is now active!");
-  assert.equal(nodes(list.empty).find((n) => n.key === "empty-h").text, "¡GPT-4o ya está activo!");
-  assert.ok(nodes(list.empty).some((n) => n.key === "start-t0" && /película/.test(n.text)));
+  assert.equal(nodes(tree).find((n) => n.key === "empty-h").textEn, "GPT-4o is now active!");
+  assert.equal(nodes(tree).find((n) => n.key === "empty-h").text, "¡GPT-4o ya está activo!");
+  assert.ok(nodes(tree).some((n) => n.key === "start-t0" && /película/.test(n.text)));
 });
 
 test("el system de ClaudIA según idioma llega a la petición", async () => {
