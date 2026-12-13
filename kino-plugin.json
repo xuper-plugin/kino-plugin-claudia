@@ -1,0 +1,37 @@
+{
+  "id": "claudia",
+  "name": "ClaudIA",
+  "version": "0.1.0",
+  "apiVersion": 37,
+  "entry": "plugin.js",
+  "icon": "icon.png",
+  "description": "ClaudIA: asistente de chat con inteligencia artificial.",
+  "descriptionEn": "ClaudIA: an AI chat assistant.",
+  "author": "xuper-plugin",
+  "discoverable": false,
+  "capabilities": [
+    "screen",
+    "vault",
+    "identity"
+  ],
+  "hosts": [
+    "chatapi.begamob.com"
+  ],
+  "screen": {
+    "label": "ClaudIA",
+    "labelEn": "ClaudIA",
+    "icon": "magic",
+    "menuOpens": "screen"
+  },
+  "signature": {
+    "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
+    "value": "cacb2757c65dc0e73179b76b65233c0ae4e2317e5240eaab3bead48655d1944d89101b5ff3788e0af32f4ecf73820023893059186015529aa1bf6c62baee2803"
+  },
+  "secrets": {
+    "constKey": {
+      "seal": "kino-sealed:v1:oZ4yZNzGB5uVuQD1s5JSrO5YcMovcciFLFB7fcTh8hYOLjCO9l8Nt1pYTLG0wfjJPJZi_lQd7nW9gXge9WV2BQnXB0voId8u8_pfXtEczaJWfdcAZk9qXUDFC4c",
+      "use": "cipher-key",
+      "encoding": "hex"
+    }
+  }
+}
