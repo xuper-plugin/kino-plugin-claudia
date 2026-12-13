@@ -556,7 +556,7 @@ function linkCard(url, i, installed) {
 
 // src/kilo.js
 var PAUSE_KEY = "kiloPauseUntil";
-var KILO_STEP_MS = 3e3;
+var KILO_STEP_MS = 5e3;
 function kiloReady() {
   if (!kino.ai || typeof kino.ai.ask !== "function" || kino.ai.tools !== true) return false;
   const until = +kino.storage.get(PAUSE_KEY) || 0;

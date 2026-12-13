@@ -4,7 +4,7 @@
 import { within } from "./cards.js";
 
 const PAUSE_KEY = "kiloPauseUntil";
-export const KILO_STEP_MS = 3000;
+export const KILO_STEP_MS = 5000; // the search runs beside the live reply: waiting a bit more lets Kilo decide more often
 
 /** Whether Kino offers kino.ai with tools and Kilo is not paused after a rate limit. */
 export function kiloReady() {
