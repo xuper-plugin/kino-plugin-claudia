@@ -7,6 +7,7 @@
 // can log, so the lines come out in the same order. plugins/sdk/test/screen-cases.json is the case table both sides share.
 import { contract, imageVerdict, isUserServer, javaDouble, screenGoOf, screenItems, titleByIdsOf, urlGoOf, copyGoOf, liveChannelGoOf, useThemeGoOf, setExperienceGoOf, installPluginGoOf, pluginGoOf, applyImageThemeGoOf, episodeGoOf } from "./contract.mjs";
 import { badgeOf, cappedLog, colorHint, panelAccentOf, panelMessageOf, panelPlayerOf, panelRefreshOf, panelTabsOf } from "./panel.mjs";
+import { streamRequestOf } from "./protocol.mjs";
 
 // ---------- limits and name tables (ScreenLimits, ScreenWidgets; numbers come from the contract file) ----------
 
@@ -3157,35 +3158,42 @@ function answerOf(o, lang, log, allowSeries = true, settings = null, apiVersion 
 
 /**
  * PluginScreenOutput.streamOf: an answer's `stream`, `{ key, request: { url, method?, headers?, body? }, format: "sse", pick: "a.b", done, timeoutMs? }`,
- * as `{ key, url, method, headers, body, pick: [..], done, timeoutMs }`; a bad shape is dropped, logged. Null when none.
+ * as `{ key, url, method, headers, body, pick: [..], done, timeoutMs }`; with `door: { alias, call, arg? }` instead of
+ * `request`/`format`/`pick` it is `{ ..., door: { alias, call, argJson } }` with the request fields empty (another plugin's stream
+ * call). A bad shape, or both door and request, is dropped, logged. Null when none.
  */
 function streamOf(raw, log) {
   if (absent(raw)) return null;
   const bad = (why) => { log(`screen: answer.stream ${why}, dropped`); return null; };
   if (!isObj(raw)) return bad("is not an object");
+  const hasDoor = !absent(opt(raw, "door"));
+  if (hasDoor && Object.hasOwn(raw, "request")) return bad("has both door and request");
   const key = opt(raw, "key");
   if (typeof key !== "string" || !ID.test(key)) return bad(`key ${fmt(key)} is not a valid key`);
-  if (opt(raw, "format") !== "sse") return bad(`format ${fmt(opt(raw, "format"))} is not "sse"`);
-  const req = opt(raw, "request");
-  if (!isObj(req)) return bad("request is not an object");
-  const url = opt(req, "url");
-  if (typeof url !== "string" || !/^https:\/\/[^\s/]+/i.test(url)) return bad("request.url is not an https address");
-  const body = opt(req, "body");
-  if (!absent(body) && typeof body !== "string") return bad("request.body is not a string");
-  const m = opt(req, "method");
-  if (!absent(m) && m !== "GET" && m !== "POST") return bad(`request.method ${fmt(m)} is not GET or POST`);
-  const headers = opt(req, "headers");
-  if (!absent(headers) && (!isObj(headers) || Object.values(headers).some((v) => typeof v !== "string"))) return bad("request.headers is not an object of strings");
-  const pick = opt(raw, "pick");
-  const path = typeof pick === "string" ? pick.split(".") : [];
-  if (path.length === 0 || path.some((p) => p === "")) return bad(`pick ${fmt(pick)} is not a path with dots`);
+  if (!hasDoor && opt(raw, "format") !== "sse") return bad(`format ${fmt(opt(raw, "format"))} is not "sse"`);
+  let door = null;
+  let url = "", method = "", headers = {}, body = null, path = [];
+  if (hasDoor) {
+    const d = opt(raw, "door");
+    if (!isObj(d)) return bad("door is not an object");
+    const NAME = /^[A-Za-z][A-Za-z0-9]{0,31}$/;
+    if (typeof opt(d, "alias") !== "string" || !NAME.test(opt(d, "alias"))) return bad("door.alias is not an alias");
+    if (typeof opt(d, "call") !== "string" || !NAME.test(opt(d, "call"))) return bad("door.call is not a call name");
+    const arg = opt(d, "arg");
+    if (!absent(arg) && !isObj(arg)) return bad("door.arg is not an object");
+    door = { alias: opt(d, "alias"), call: opt(d, "call"), argJson: absent(arg) ? null : JSON.stringify(arg) };
+  } else {
+    const r = streamRequestOf(opt(raw, "request"), opt(raw, "pick"));
+    if (typeof r === "string") return bad(r);
+    ({ url, method, headers, body, pick: path } = r);
+  }
   const done = opt(raw, "done");
   if (typeof done !== "string" || !ID.test(done) || done === RESERVED_EVENT) return bad(`done ${fmt(done)} is not a valid event name`);
   const t = opt(raw, "timeoutMs");
   let timeoutMs = LIMITS.streamTimeoutMs;
   if (typeof t === "number" && Number.isFinite(t)) timeoutMs = Math.min(LIMITS.streamMaxTimeoutMs, Math.max(LIMITS.streamMinTimeoutMs, Math.floor(t)));
   else if (!absent(t)) log(`screen: answer.stream timeoutMs ${fmt(t)} is not a number, ${timeoutMs} used`);
-  return { key, url, method: m ?? (typeof body === "string" ? "POST" : "GET"), headers: headers ?? {}, body: typeof body === "string" ? body : null, pick: path, done, timeoutMs };
+  return door ? { key, url, method, headers, body, pick: path, done, timeoutMs, door } : { key, url, method, headers, body, pick: path, done, timeoutMs };
 }
 
 /** PluginScreenOutput.enableJobOf: an answer's `enableJob`, a job id; anything else dropped, logged. */

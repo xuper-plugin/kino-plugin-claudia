@@ -558,7 +558,16 @@ async function main() {
       const code = printScreenAnswer(fn, answer, request.context, manifest, writeConfig, fn === "screenEvent" ? { name: request.event.name, trigger } : null, out);
       // KINO_STREAM_SSE=<SSE text>: the stream's whole body, as the app would read it; the plugin gets the `done` event it asks for.
       if (code === 0 && out.stream && process.env.KINO_STREAM_SSE !== undefined) {
-        const end = simulateStream(out.stream, process.env.KINO_STREAM_SSE);
+        let spec = out.stream, refused = null;
+        // stream.door: the provider's export gives the request (its pick), as the app's broker does; a refusal ends as done error "door".
+        if (spec.door) {
+          try {
+            if (!protocol) throw Object.assign(new Error("stream.door needs --provider <folder>"), { code: "provider_missing" });
+            const got = await protocol.caller.streamSpec(spec.door.alias, spec.door.call, spec.door.argJson === null ? undefined : JSON.parse(spec.door.argJson));
+            spec = { ...spec, pick: got.request.pick };
+          } catch (e) { refused = { key: spec.key, text: "", error: "door", status: e?.code ?? "provider_failed" }; }
+        }
+        const end = refused ?? simulateStream(spec, process.env.KINO_STREAM_SSE);
         stderr(`· simulated stream: ${JSON.stringify(end)}`);
         const done = fakeScreenEvent(out.stream.done, { arg: end, value: end, state: request.context.state, route: request.context.route, device: request.context.device, lang: request.context.lang, activeTheme: request.context.activeTheme, installed: request.context.installed, caps: request.context.caps });
         const next = await kitScreenCall.run({ press: false, tick: false }, () => callScreen(plugin, "screenEvent", { context: request.context, event: done }));
@@ -1400,7 +1409,11 @@ function printScreenAnswer(fn, answer, context, manifest, writeConfig = () => {}
     else {
       if (!(context?.caps ?? []).includes("stream")) stderr('· this context\'s caps has no "stream": an older Kino drops it (try --context \'{"caps":["stream"]}\')');
       const host = (() => { try { return new URL(st.url).host; } catch { return st.url; } })();
-      stderr(`· Kino streams ${st.method} ${host} (SSE, pick ${st.pick.join(".")}) into the Text "${st.key}" at most every ${SCREEN_LIMITS.streamPublishMs} ms, up to ${SCREEN_LIMITS.streamMaxChars} characters and ${st.timeoutMs} ms, then sends "${st.done}" with { key, text, error?, status? }`);
+      const limits = `into the Text "${st.key}" at most every ${SCREEN_LIMITS.streamPublishMs} ms, up to ${SCREEN_LIMITS.streamMaxChars} characters and ${st.timeoutMs} ms, then sends "${st.done}" with { key, text, error?, status? }`;
+      if (st.door) {
+        if (!(context?.caps ?? []).includes("doorStream")) stderr('· this context\'s caps has no "doorStream": an older Kino drops stream.door (try --context \'{"caps":["stream","doorStream"]}\')');
+        stderr(`· Kino asks ${st.door.alias}.${st.door.call} for the SSE request, runs it itself (the request never reaches your plugin) and streams it ${limits}`);
+      } else stderr(`· Kino streams ${st.method} ${host} (SSE, pick ${st.pick.join(".")}) ${limits}`);
       out.stream = st;
     }
   }

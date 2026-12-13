@@ -31,7 +31,7 @@ export function settingsView(state, ctx = {}) {
         hintText: "Muestra póster, año y nota de lo que recomienda.", hintTextEn: "Shows poster, year and rating of what it recommends.", onChanged: { event: "setCards" } },
     ]),
     ...(kino.ai && kino.ai.tools === true ? [group("set-engine", "Motor auxiliar", "Helper engine", [
-      { type: "Text", key: "set-engine-t", color: "muted", ...twin("Kilo son modelos gratis de Kino: deciden rápido qué buscar. ClaudIA escribe las respuestas.", "Kilo are Kino's free models: they quickly decide what to look up. ClaudIA writes the replies.") },
+      { type: "Text", key: "set-engine-d", color: "muted", ...twin("Kilo son modelos gratis de Kino: deciden rápido qué buscar. ClaudIA escribe las respuestas.", "Kilo are Kino's free models: they quickly decide what to look up. ClaudIA writes the replies.") },
       { type: "RadioGroup", key: "setEngine", value: engineOf(), onChanged: { event: "setEngine" }, options: [
         { value: "auto", label: "Automático (recomendado)", labelEn: "Automatic (recommended)" },
         { value: "begamob", label: "Solo ClaudIA, sin Kilo", labelEn: "ClaudIA only, no Kilo" },

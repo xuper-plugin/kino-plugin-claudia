@@ -499,7 +499,7 @@ const ANSWER_TEXT = {
   config: `your settings to write, at most ${L.maxConfigKeys} keys ([bind and config](#bind-and-config))`,
   ui: `local operations (at most ${L.maxUiOps}); an \`open\` waits for the tree the answer asks for`,
   enableJob: `a job id, apiVersion ${contract.kinoJobs.manifest.enableJobApiVersion}: turns on Kino's own row of that job, only after the person's tap; no answer turns it off`,
-  stream: `{ key, request: { url, method?, headers?, body? }, format: "sse", pick: "a.b", done, timeoutMs? } (additive, \`caps.includes("stream")\`): Kino reads the request's SSE into the Text with that key, live, and ends with the event \`done\`; only after the person's tap or submit, one at a time`,
+  stream: `{ key, request: { url, method?, headers?, body? }, format: "sse", pick: "a.b", done, timeoutMs? } (additive, \`caps.includes("stream")\`): Kino reads the request's SSE into the Text with that key, live, and ends with the event \`done\`; only after the person's tap or submit, one at a time. Instead of \`request\`/\`format\`/\`pick\` it may carry \`door: { alias, call, arg? }\` (\`caps.includes("doorStream")\`): another plugin's stream call (see [Stream calls](README.md#plugins-that-use-each-other-provides-consumes-apiversion-20)): Kino asks the provider for the request, runs it under the provider's hosts and never shows it to you; a refusal ends as \`done\` with \`error: "door"\` and \`status\` the code`,
   share: `\`{ key }\`, apiVersion ${S.shareAnswer.fromApiVersion}: that node as an image in the system share sheet ([Sharing an image](#share)); only the answer to the person's tap or submit`,
 };
 

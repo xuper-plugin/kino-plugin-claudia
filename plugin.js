@@ -483,7 +483,7 @@ function settingsView(state, ctx = {}) {
       }
     ]),
     ...kino.ai && kino.ai.tools === true ? [group("set-engine", "Motor auxiliar", "Helper engine", [
-      { type: "Text", key: "set-engine-t", color: "muted", ...twin("Kilo son modelos gratis de Kino: deciden r\xE1pido qu\xE9 buscar. ClaudIA escribe las respuestas.", "Kilo are Kino's free models: they quickly decide what to look up. ClaudIA writes the replies.") },
+      { type: "Text", key: "set-engine-d", color: "muted", ...twin("Kilo son modelos gratis de Kino: deciden r\xE1pido qu\xE9 buscar. ClaudIA escribe las respuestas.", "Kilo are Kino's free models: they quickly decide what to look up. ClaudIA writes the replies.") },
       { type: "RadioGroup", key: "setEngine", value: engineOf(), onChanged: { event: "setEngine" }, options: [
         { value: "auto", label: "Autom\xE1tico (recomendado)", labelEn: "Automatic (recommended)" },
         { value: "begamob", label: "Solo ClaudIA, sin Kilo", labelEn: "ClaudIA only, no Kilo" },

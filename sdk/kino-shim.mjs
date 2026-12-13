@@ -890,8 +890,8 @@ function deviceFor(device, env) {
  * [roomRevoked] (or KINO_ROOM_REVOKED=1), open/join only from contract.kinoRoom.openFrom, traffic from trafficFrom, never a sync
  * call, the payload, rate, member and session limits, and the error codes.
  *
- * kino.ai (apiVersion 14, capability "ai", contract.kinoAi): [ai] is the fake text AI (`async ({ system, prompt, json, maxChars })
- * => string | { text, model? } | { error } | null`); without it env KINO_AI_ERROR / KINO_AI_REPLY, else a canned sentence ("{}" for
+ * kino.ai (apiVersion 14, capability "ai", contract.kinoAi): [ai] is the fake text AI (`async ({ system, prompt, json, maxChars, messages, tools, toolChoice })
+ * => string | { text, model?, toolCalls? } | { error, retryAfterMs? } | null`); without it env KINO_AI_ERROR / KINO_AI_REPLY, else a canned sentence ("{}" for
  * json). [aiRevoked] (or KINO_AI_REVOKED=1) refuses every ask. The app's gates apply ([kitAiApi]): the origin, the request,
  * one in flight, perMinute, perDay, timeoutMs; an ask never throws.
  *
@@ -3827,7 +3827,7 @@ function kitRoomApi(manifest, kitRoom, { revoked, callFunction, syncCall, now })
 // replies or errors, so a plugin's parsing, validation and fallbacks run offline with the app's refusals and limits.
 
 const AL = contract.kinoAi.limits;
-const AI_BAD = `kino.ai.ask takes { prompt: a non-empty string, system?: a string, json?: true or false, maxChars?: a whole number from 1 to ${AL.maxChars} }`;
+const AI_BAD = `kino.ai.ask takes { prompt: a non-empty string, or messages: 1 to ${AL.maxMessages} of { role, content, toolCallId?, toolCalls? }; system?: a string, json?: true or false, maxChars?: a whole number from 1 to ${AL.maxChars}, tools?: up to ${AL.maxTools} of { name, description?, parameters: an object }, toolChoice?: "auto", "none", "required" or { name } }`;
 /** What the kit's fake answers when nobody set one (KINO_AI_REPLY, KINO_AI_ERROR or createKino's `ai`). */
 export const KIT_AI_MODEL = "kit/fake";
 export const KIT_AI_REPLY = "(kit) Kino's text AI is not in the kit: set KINO_AI_REPLY or pass ai to createKino";
@@ -3841,15 +3841,53 @@ export const aiBytes = (s) => Buffer.byteLength(String(s), "utf8");
  */
 export function aiRequestVerdict(options) {
   const fail = (error, message) => ({ ok: false, error, message });
-  if (!plainObject(options)) return fail("refused", AI_BAD);
-  const { prompt, system, json, maxChars } = options;
-  if (typeof prompt !== "string" || prompt.length === 0) return fail("refused", AI_BAD);
-  if (system !== undefined && system !== null && typeof system !== "string") return fail("refused", AI_BAD);
-  if (json !== undefined && json !== null && typeof json !== "boolean") return fail("refused", AI_BAD);
-  if (maxChars !== undefined && maxChars !== null && !(Number.isInteger(maxChars) && maxChars >= 1 && maxChars <= AL.maxChars)) return fail("refused", AI_BAD);
-  if (aiBytes(prompt) > AL.maxPromptBytes) return fail("too_large", `kino.ai.ask: the prompt is over ${AL.maxPromptBytes} bytes`);
+  const bad = () => fail("refused", AI_BAD);
+  if (!plainObject(options)) return bad();
+  const { prompt, system, json, maxChars, messages, tools, toolChoice } = options;
+  const nil = (v) => v === undefined || v === null;
+  // Exactly one of prompt and messages.
+  if (nil(prompt) === nil(messages)) return bad();
+  if (!nil(prompt) && (typeof prompt !== "string" || prompt.length === 0)) return bad();
+  if (system !== undefined && system !== null && typeof system !== "string") return bad();
+  if (json !== undefined && json !== null && typeof json !== "boolean") return bad();
+  if (maxChars !== undefined && maxChars !== null && !(Number.isInteger(maxChars) && maxChars >= 1 && maxChars <= AL.maxChars)) return bad();
+  let msgs = null;
+  if (!nil(messages)) {
+    if (!Array.isArray(messages) || messages.length < 1 || messages.length > AL.maxMessages) return bad();
+    msgs = [];
+    for (const m of messages) {
+      if (!plainObject(m) || !contract.kinoAi.messageRoles.includes(m.role)) return bad();
+      const calls = m.toolCalls;
+      if (!nil(calls)) {
+        if (m.role !== "assistant" || !Array.isArray(calls) || calls.length > AL.maxTools) return bad();
+        for (const c of calls) if (!plainObject(c) || typeof c.id !== "string" || typeof c.name !== "string" || typeof c.arguments !== "string") return bad();
+      }
+      const hasCalls = Array.isArray(calls) && calls.length > 0;
+      if (!(typeof m.content === "string" || (hasCalls && nil(m.content)))) return bad();
+      if (m.role === "tool" ? typeof m.toolCallId !== "string" || m.toolCallId.length === 0 : !nil(m.toolCallId)) return bad();
+      msgs.push({ role: m.role, content: m.content ?? "", ...(m.role === "tool" ? { toolCallId: m.toolCallId } : {}), ...(hasCalls ? { toolCalls: calls } : {}) });
+    }
+  }
+  let toolList = [];
+  if (!nil(tools)) {
+    if (!Array.isArray(tools) || tools.length > AL.maxTools) return bad();
+    const nameRe = new RegExp(contract.kinoAi.toolNamePattern);
+    for (const t of tools) {
+      if (!plainObject(t) || typeof t.name !== "string" || !nameRe.test(t.name) || !plainObject(t.parameters)) return bad();
+      if (!nil(t.description) && typeof t.description !== "string") return bad();
+      if (aiBytes(JSON.stringify(t.parameters)) > AL.maxToolParametersBytes) return bad();
+      toolList.push({ name: t.name, description: t.description ?? null, parameters: t.parameters });
+    }
+  }
+  let choice = null;
+  if (!nil(toolChoice)) {
+    if (typeof toolChoice === "string" ? !contract.kinoAi.toolChoices.includes(toolChoice) : !(plainObject(toolChoice) && typeof toolChoice.name === "string" && new RegExp(contract.kinoAi.toolNamePattern).test(toolChoice.name))) return bad();
+    choice = toolChoice;
+  }
+  if (typeof prompt === "string" && aiBytes(prompt) > AL.maxPromptBytes) return fail("too_large", `kino.ai.ask: the prompt is over ${AL.maxPromptBytes} bytes`);
   if (typeof system === "string" && aiBytes(system) > AL.maxSystemBytes) return fail("too_large", `kino.ai.ask: the system text is over ${AL.maxSystemBytes} bytes`);
-  return { ok: true, request: { prompt, system: typeof system === "string" && system.length ? system : null, json: json === true, maxChars: maxChars ?? AL.defaultMaxChars } };
+  if (JSON.stringify(options).length > AL.maxRequestChars) return fail("too_large", "kino.ai.ask: the request is too large");
+  return { ok: true, request: { prompt: nil(prompt) ? null : prompt, messages: msgs, tools: toolList, toolChoice: choice, system: typeof system === "string" && system.length ? system : null, json: json === true, maxChars: maxChars ?? AL.defaultMaxChars } };
 }
 
 /** [text] cut to at most [maxChars] UTF-16 units, never inside a surrogate pair (PluginAi.cut). */
@@ -3958,7 +3996,7 @@ export function kitAiApi(manifest, { model = undefined, revoked = false, origin 
     window.push(t);
     return true;
   };
-  let day = -1, used = 0, inFlight = false;
+  let day = -1, used = 0, inFlight = 0;
   const fail = (error, message) => Object.freeze({ ok: false, error, message });
   const fake = typeof model === "function" ? model : async ({ json }) => {
     if (env.KINO_AI_ERROR) return { error: env.KINO_AI_ERROR };
@@ -3974,8 +4012,8 @@ export function kitAiApi(manifest, { model = undefined, revoked = false, origin 
     }
     const v = aiRequestVerdict(options);
     if (!v.ok) return fail(v.error, v.message);
-    if (inFlight) return fail("rate_limited", "kino.ai.ask: one ask at a time");
-    inFlight = true;
+    if (inFlight >= AL.maxInFlight) return fail("rate_limited", `kino.ai.ask: at most ${AL.maxInFlight} asks at a time`);
+    inFlight++;
     let deviceSlot = false;
     try {
       if (device.inFlight >= AL.deviceMaxInFlight) return fail("rate_limited", "kino.ai.ask: Kino's text AI is busy with other plugins, try again shortly");
@@ -3997,7 +4035,7 @@ export function kitAiApi(manifest, { model = undefined, revoked = false, origin 
       const late = new Promise((resolveLate) => { timer = setTimeout(() => resolveLate({ late: true }), timeoutMs); });
       let answer;
       try {
-        answer = await Promise.race([Promise.resolve().then(() => fake({ system, prompt: r.prompt, json: r.json, maxChars: r.maxChars })), late]);
+        answer = await Promise.race([Promise.resolve().then(() => fake({ system, prompt: r.prompt, json: r.json, maxChars: r.maxChars, ...(r.messages ? { messages: r.messages } : {}), ...(r.tools.length ? { tools: r.tools } : {}), ...(r.toolChoice ? { toolChoice: r.toolChoice } : {}) })), late]);
       } catch {
         answer = null;
       } finally {
@@ -4006,16 +4044,20 @@ export function kitAiApi(manifest, { model = undefined, revoked = false, origin 
       if (answer && answer.late === true) return fail("timeout", `kino.ai.ask: no answer within ${timeoutMs / 1000} s`);
       if (answer && typeof answer === "object" && typeof answer.error === "string") {
         const code = contract.kinoAi.errorCodes.includes(answer.error) ? answer.error : "refused";
-        return fail(code, typeof answer.message === "string" ? answer.message : `kino.ai.ask: ${code} (the kit's fake)`);
+        const err = fail(code, typeof answer.message === "string" ? answer.message : `kino.ai.ask: ${code} (the kit's fake)`);
+        return code === "rate_limited" && Number.isInteger(answer.retryAfterMs) ? Object.freeze({ ...err, retryAfterMs: answer.retryAfterMs }) : err;
       }
-      const text = typeof answer === "string" ? answer : answer && typeof answer.text === "string" ? answer.text : null;
+      const text = typeof answer === "string" ? answer : answer && typeof answer.text === "string" ? answer.text : answer && Array.isArray(answer.toolCalls) ? "" : null;
       if (text === null) return fail("unavailable", "kino.ai.ask: Kino's text AI could not answer now");
       const name = answer && typeof answer === "object" && typeof answer.model === "string" ? answer.model : KIT_AI_MODEL;
-      return Object.freeze({ ok: true, text: aiCut(text, r.maxChars), model: name });
+      const calls = answer && typeof answer === "object" && Array.isArray(answer.toolCalls) && answer.toolCalls.length
+        ? answer.toolCalls.map((c) => Object.freeze({ id: String(c.id), name: String(c.name), arguments: typeof c.arguments === "string" ? c.arguments : JSON.stringify(c.arguments ?? {}) }))
+        : null;
+      return Object.freeze({ ok: true, text: aiCut(text, r.maxChars), model: name, ...(calls ? { toolCalls: Object.freeze(calls) } : {}) });
     } finally {
       if (deviceSlot) device.inFlight--;
-      inFlight = false;
+      inFlight--;
     }
   }
-  return Object.freeze({ ask });
+  return Object.freeze({ ask, tools: true });
 }
