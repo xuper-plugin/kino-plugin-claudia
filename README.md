@@ -4,6 +4,7 @@ Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://
 
 - **Instalar en Kino:** Plugins → **+** → escribe `xuper-plugin/kino-plugin-claudia` (sin `@rama`: la llave sellada del vault solo vale desde `main`).
 - **Modelos:** Gemini 2.0, GPT-4o, GPT-4o mini y DeepSeek AI. Con GPT-4o y GPT-4o mini la respuesta llega en vivo (streaming) en un Kino que lo soporte.
+- **Dos motores:** las respuestas las escribe la IA principal de ClaudIA; Kilo (modelos gratis de Kino con herramientas reales) decide rápido qué buscar y responde si la principal falla. En Configuración → Motor auxiliar eliges Automático, Solo ClaudIA o Solo Kilo (aparece en un Kino con `kino.ai.tools`).
 - **Fichas reales:** mientras la respuesta se escribe, ClaudIA busca en paralelo en TMDB (con la llave de Kino) lo que corresponda: títulos concretos, recomendaciones por género o año, o tendencias de la semana.
 
 - **Enlaces que se reproducen:** pega en el chat el enlace de un video (por ejemplo de un servidor como ok.ru o streamtape) y ClaudIA muestra «Reproducir». Kino se lo entrega a [Kino Resolver](https://github.com/xuper-plugin/kino-plugin-kino-resolver), que encuentra el video, y lo reproduce. ClaudIA instala Kino Resolver junto con ella; si falta, la tarjeta ofrece instalarlo.
@@ -20,7 +21,7 @@ En tu `kino-plugin.json`:
 {
   "apiVersion": 20,
   "consumes": {
-    "claudia": { "repo": "xuper-plugin/kino-plugin-claudia", "door": "ai", "calls": ["models", "ask", "askJson", "discover", "recommend"] }
+    "claudia": { "repo": "xuper-plugin/kino-plugin-claudia", "door": "ai", "calls": ["models", "ask", "askJson", "discover", "recommend", "agent"] }
   },
   "recommends": ["xuper-plugin/kino-plugin-claudia"]
 }
@@ -55,11 +56,19 @@ Declara en `calls` solo las que uses (por ejemplo `["ask", "discover"]`). `disco
 
 #### `models`: qué modelos hay
 
-Sin entrada. Devuelve `{ models, default }`: cada modelo con `name` (lo que pasas en `model`), `id`, `default`, `stream` (si responde en vivo en el chat de ClaudIA), `speed` (`rápido`, `medio`, `lento`) y `note` (para qué sirve).
+Sin entrada. Devuelve `{ models, default }`: cada modelo con `name` (lo que pasas en `model`), `id`, `engine` (`begamob` o `kilo`), `default`, `stream` (si responde en vivo en el chat de ClaudIA), `speed` (`rápido`, `medio`, `lento`) y `note` (para qué sirve).
 
 ```js
 const { models } = await kino.plugins.call("claudia", "models");
 ```
+
+#### El parámetro `engine` (en `ask`, `askJson`, `discover` y `recommend`)
+
+- `"auto"` (por defecto): la IA principal responde y Kilo la respalda si falla; en `discover`, Kilo elige la búsqueda (más rápido) y la principal queda de respaldo.
+- `"begamob"`: nunca usa Kilo.
+- `"kilo"`: Kilo primero (o pasa `model: "Kilo"`), con la principal de respaldo.
+
+Kilo solo existe en un Kino con `kino.ai.tools`; sin él, `auto` y `kilo` usan la principal. Si Kilo está limitado, ClaudIA lo deja descansar el tiempo que diga Kino y sigue con la principal.
 
 #### `ask`: una respuesta
 
@@ -109,6 +118,26 @@ Devuelve `{ items, search }`. `search` dice qué búsqueda eligió (`buscar`, `d
 | `count` | entero, 1 a 20 | Cuántas (6 si no lo pasas). |
 
 Devuelve `{ items }`, con los mismos campos que `discover` más `reason`: por qué se lo recomienda, en una frase. Solo vuelven los títulos que se encontraron en TMDB.
+
+#### `agent`: un agente con herramientas (tool calling)
+
+Necesita Kilo (un Kino con `kino.ai.tools`); si no está, responde `unavailable`.
+
+| Entrada | Tipo | Qué es |
+| --- | --- | --- |
+| `prompt` o `messages` | string / `{ role, content, toolCallId?, toolCalls? }[]` | El pedido, o la conversación con los resultados de tus herramientas (`role: "tool"` y su `toolCallId`). |
+| `tools` | `{ name, description?, parameters }[]` | Tus herramientas; `parameters` es un JSON Schema **en texto** (`JSON.stringify(schema)`). Hasta 12. |
+| `builtin` | string[] | `["tmdb"]` activa las herramientas de ClaudIA (buscar en TMDB, descubrir por género o año, tendencias): ClaudIA las ejecuta sola, hasta 3 rondas. |
+| `system` | string | Instrucciones. |
+| `toolChoice` | string | `auto` (por defecto), `none` o `required`. |
+
+Devuelve `{ text, toolCalls, model, cards }`: si `toolCalls` trae llamadas a TUS herramientas, ejecútalas y vuelve a llamar con sus resultados en `messages`; `cards` son los títulos de TMDB que encontró con `builtin`.
+
+```js
+const tools = [{ name: "agregar_a_lista", description: "Guarda un título en la lista de la persona", parameters: JSON.stringify({ type: "object", properties: { tmdb: { type: "integer" } }, required: ["tmdb"] }) }];
+let r = await kino.plugins.call("claudia", "agent", { prompt: "Busca la película más vista de la semana y guárdala", tools, builtin: ["tmdb"] });
+for (const c of r.toolCalls) { /* ejecuta c.name con JSON.parse(c.arguments) y responde con { role: "tool", toolCallId: c.id, content } */ }
+```
 
 ### Límites y consejos
 
