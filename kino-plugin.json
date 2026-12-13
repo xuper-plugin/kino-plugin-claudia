@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -21,11 +21,19 @@
     "label": "ClaudIA",
     "labelEn": "ClaudIA",
     "icon": "magic",
-    "menuOpens": "screen"
+    "menuOpens": "screen",
+    "opensFrom": [
+      "menu",
+      "settings"
+    ],
+    "settingsButton": {
+      "label": "Abrir ClaudIA",
+      "labelEn": "Open ClaudIA"
+    }
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "70cee659c1bf398867a39f5de1000506c16e72a27f636a4de5668bf9c0a4fb96aaf10c38c515867327214a64492837fdf35a1262670b3b0cb5d86e2d64419b03"
+    "value": "dcdcc36b7859d0d6bd6b43aef07b0e5f656e7e927b68f351be0b1e7d0d2421c04f34f3d11163ad1d7ef0ea26b46e5a5a39ac6a4314066be356b5041a4736e30c"
   },
   "secrets": {
     "constKey": {
