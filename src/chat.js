@@ -42,7 +42,6 @@ export function chatView(state) {
   }
   return {
     type: "Scaffold", key: "chat",
-    appBar: { type: "AppBar", key: "bar", title: "ClaudIA" },
     body: { type: "Column", key: "chat-col", children: [
       { type: "Row", key: "top-row", children: [
         { type: "DropdownButton", key: "model", flex: 1, value: state.model, options: MODEL_LABELS.map((l) => ({ value: l, label: l })), onChanged: "model" },

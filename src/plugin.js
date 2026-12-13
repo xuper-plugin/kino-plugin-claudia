@@ -14,7 +14,6 @@ export async function screen({ state = {}, ...ctx } = {}) {
   const v = assistant ? assistantView(state) : chatView(state);
   return {
     type: "Scaffold", key: "root",
-    appBar: v.appBar || { type: "AppBar", key: "bar", title: "ClaudIA" },
     body: v.body,
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },

@@ -87,8 +87,6 @@ var isSupporter = () => {
 var enter = () => kino.storage.set("supporter", JSON.stringify({ at: Date.now() }));
 var T = {
   es: {
-    title: "Bienvenido a ClaudIA",
-    body: "ClaudIA es un asistente de inteligencia artificial dentro de Kino: pregunta, conversa y pide ayuda con lo que quieras. Mantenerlo funcionando cuesta dinero cada mes.",
     pitch: "Apoyar es voluntario: si ClaudIA te sirve, con lo que quieras, desde 1 d\xF3lar, nos ayudas a mantenerlo vivo para ti y para todos.",
     support: "\xBFQuieres apoyar?",
     kofi: "\u2615 Apoyar en Ko-fi",
@@ -98,8 +96,6 @@ var T = {
     enterHint: "Puedes entrar ahora, apoyes o no."
   },
   en: {
-    title: "Welcome to ClaudIA",
-    body: "ClaudIA is an AI assistant inside Kino: ask questions, chat and get help with anything. Keeping it running costs money every month.",
     pitch: "Support is voluntary: if ClaudIA is useful to you, any amount from 1 dollar helps keep it alive for you and everyone.",
     support: "Want to support?",
     kofi: "\u2615 Support on Ko-fi",
@@ -131,8 +127,6 @@ function welcomeView(ctx) {
     ] }
   ];
   const children = [
-    { type: "Text", key: "pwTitle", style: "h2", bold: true, textAlign: "center", text: T.es.title, textEn: T.en.title },
-    { type: "Text", key: "pwBody", style: "p", textAlign: "center", text: T.es.body, textEn: T.en.body },
     { type: "Card", key: "pwSupportCard", variant: "outlined", children: [{ type: "Column", key: "pwSupportIn", padding: 16, gap: 12, crossAxisAlignment: "center", children: [
       support,
       pitch,
@@ -144,7 +138,6 @@ function welcomeView(ctx) {
   ];
   return {
     type: "Scaffold",
-    appBar: { type: "AppBar", title: "ClaudIA", dense: true },
     body: { type: "SingleChildScrollView", key: "welcome", children: [{ type: "Column", key: "pwCol", crossAxisAlignment: "center", padding: 24, gap: 16, children: tv ? tvKids : children }] }
   };
 }
@@ -250,7 +243,6 @@ function chatView(state) {
   return {
     type: "Scaffold",
     key: "chat",
-    appBar: { type: "AppBar", key: "bar", title: "ClaudIA" },
     body: { type: "Column", key: "chat-col", children: [
       { type: "Row", key: "top-row", children: [
         { type: "DropdownButton", key: "model", flex: 1, value: state.model, options: MODEL_LABELS.map((l) => ({ value: l, label: l })), onChanged: "model" },
@@ -396,7 +388,6 @@ async function screen({ state = {}, ...ctx } = {}) {
   return {
     type: "Scaffold",
     key: "root",
-    appBar: v.appBar || { type: "AppBar", key: "bar", title: "ClaudIA" },
     body: v.body,
     bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
