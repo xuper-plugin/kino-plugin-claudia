@@ -193,7 +193,7 @@ test("respuesta larga se dibuja completa en varios Text de la misma burbuja", ()
   convStore.save("c1", { messages: [{ role: "bot", text: reply }], suggests: [] });
   const ts = nodes(chatView(S())).filter((n) => /^bt-0-/.test(n.key || ""));
   assert.equal(ts.length, 3);
-  assert.equal(ts.map((t) => t.text).join(""), reply);
+  assert.equal(ts.map((t) => t.text).join("\n"), reply.trim()); // one Text per line
 });
 
 test("reintentar quita la burbuja de error vieja (con éxito o con otro error)", async () => {

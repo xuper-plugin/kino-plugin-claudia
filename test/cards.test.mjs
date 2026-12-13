@@ -103,7 +103,8 @@ test("vista: esqueletos mientras se resuelve; luego tarjeta con póster 2:3, tí
     assert.deepEqual(c.onTap, { go: { titleByIds: { tmdb: 4, kind: "movie", title: "Mad Max: Fury Road", year: 2015 } } });
     assert.equal(ns.find((n) => n.key === "mv-p-1-0").aspect, "2:3");
     assert.equal(ns.find((n) => n.key === "mv-m-1-0").text, "2015 · ★7.8");
-    assert.equal(ns.find((n) => n.key === "mv-b-1-0-0").text, "▶ En Xuper");
+    assert.equal(ns.find((n) => n.key === "mv-b-1-0-0").text, "En Xuper");
+    assert.deepEqual(ns.find((n) => n.key === "mv-go-1-0").onPressed, c.onTap); // «Ver ahora»: Kino's title page, a tap from playing
     assert.equal(ns.find((n) => n.key === "mv-n-1-0").maxLines, 2);
   }
 });

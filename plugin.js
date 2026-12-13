@@ -461,35 +461,29 @@ function userRow(m, i) {
     }
   ] };
 }
+var paragraphs = (text) => String(text).split(/\n+/).filter((l) => l.trim()).flatMap(chunks);
 var cardStrip = (m, i, loading) => {
   const kids = loading ? m.titles.map((t, j) => ({ type: "Skeleton", key: `sk-${i}-${j}`, shape: "card", w: 160, h: 320 })) : m.cards.map((c, j) => movieCard(c, i, j));
-  return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", children: [{ type: "Row", key: `mv-row-${i}`, gap: 8, children: kids }] };
+  return { type: "SingleChildScrollView", key: `mv-scroll-${i}`, direction: "horizontal", padding: { y: 4 }, children: [{ type: "Row", key: `mv-row-${i}`, gap: 12, crossAxisAlignment: "start", children: kids }] };
 };
 function movieCard(c, i, j) {
   const meta = [c.year, c.rating ? "\u2605" + c.rating : null].filter(Boolean).join(" \xB7 ");
-  return {
-    type: "Card",
-    key: `mv-${i}-${j}`,
-    variant: "filled",
-    radius: "large",
-    flush: true,
-    elevation: 2,
-    w: 160,
-    onTap: { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...c.year ? { year: c.year } : {} } } },
-    children: [
-      { type: "Column", key: `mv-c-${i}-${j}`, gap: 4, children: [
-        { type: "Image", key: `mv-p-${i}-${j}`, ...c.poster ? { url: c.poster } : {}, alt: c.title, aspect: "2:3", fit: "cover", radius: "medium", fallback: { type: "Icon", key: `mv-f-${i}-${j}`, name: "movie" } },
-        { type: "Column", key: `mv-t-${i}-${j}`, gap: 4, padding: 8, children: [
-          { type: "Text", key: `mv-n-${i}-${j}`, style: "p", bold: true, maxLines: 2, text: c.title },
-          ...meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : [],
-          ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "\u25B6 En " + p, textEn: "\u25B6 On " + p }))
-        ] }
+  const open = { go: { titleByIds: { tmdb: c.tmdb, kind: c.kind, title: c.title, ...c.year ? { year: c.year } : {} } } };
+  return { type: "Card", key: `mv-${i}-${j}`, variant: "filled", radius: "large", flush: true, elevation: 2, w: 160, onTap: open, children: [
+    { type: "Column", key: `mv-c-${i}-${j}`, gap: 4, children: [
+      { type: "Image", key: `mv-p-${i}-${j}`, ...c.poster ? { url: c.poster } : {}, alt: c.title, aspect: "2:3", fit: "cover", radius: "medium", fallback: { type: "Icon", key: `mv-f-${i}-${j}`, name: "movie" } },
+      { type: "Column", key: `mv-t-${i}-${j}`, gap: 8, padding: 12, children: [
+        { type: "Text", key: `mv-n-${i}-${j}`, style: "p", bold: true, maxLines: 2, text: c.title },
+        ...meta ? [{ type: "Text", key: `mv-m-${i}-${j}`, style: "caption", color: "muted", text: meta }] : [],
+        ...(c.plugins || []).map((p, k) => ({ type: "Badge", key: `mv-b-${i}-${j}-${k}`, text: "En " + p, textEn: "On " + p })),
+        // Kino's title page: every source the person has, one tap from playing (a screen cannot play another plugin's movie).
+        { type: "Button", key: `mv-go-${i}-${j}`, variant: "primary", icon: "play", labelText: "Ver ahora", labelTextEn: "Watch now", onPressed: open }
       ] }
-    ]
-  };
+    ] }
+  ] };
 }
 function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
-  const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : chunks(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
+  const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }] : paragraphs(shown).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
   const items = [];
   if (!m.error && canCopy(m.text)) items.push({ label: "Copiar", labelEn: "Copy", onTap: { go: { copy: { text: m.text, label: "ClaudIA" } } } });
   if (!m.error && !tv) items.push({ label: "Compartir como imagen", labelEn: "Share as image", onTap: { event: "share", arg: String(i) } });
@@ -500,7 +494,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
       ...items.length ? [{ type: "IconButton", key: "more-" + i, icon: "more_vert", labelText: "M\xE1s", labelTextEn: "More", onPressed: { ui: [{ open: "menu-" + i }] } }] : []
     ] },
     ...items.length ? [{ type: "PopupMenuButton", key: "menu-" + i, anchor: "more-" + i, items }] : [],
-    { type: "Column", key: "bubble-" + i, animate: { duration: 300, curve: "ease" }, children: texts }
+    { type: "Column", key: "bubble-" + i, gap: 8, animate: { duration: 300, curve: "ease" }, children: texts }
   ];
   if (!m.error && shown === m.text) {
     if (m.cards && m.cards.length) kids.push(cardStrip(m, i, false));
@@ -514,7 +508,7 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
       ...!tv ? [btn("share", "Compartir", "Share", "share", { event: "share", arg: String(i) })] : []
     ] }] });
   }
-  return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
+  return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 12, padding: { x: 12, y: 8 }, children: kids };
 }
 var liveBubble = () => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: [
   { type: "Row", key: "bh-live", crossAxisAlignment: "center", gap: 8, children: [
