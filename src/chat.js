@@ -13,14 +13,29 @@ export const convStore = {
   save(convId, data) { kino.storage.set(key(convId), JSON.stringify({ ...data, messages: data.messages.slice(-40) })); },
 };
 
+// Kino cuts a Text at 2000 characters: split long replies at line breaks (or hard at 2000 when a line is longer).
+const TEXT_MAX = 2000;
+export function chunks(s) {
+  const out = [];
+  let cur = "";
+  for (const line of String(s).split(/(?<=\n)/)) {
+    if (cur.length + line.length > TEXT_MAX && cur) { out.push(cur); cur = ""; }
+    cur += line;
+    while (cur.length > TEXT_MAX) { out.push(cur.slice(0, TEXT_MAX)); cur = cur.slice(TEXT_MAX); }
+  }
+  if (cur || !out.length) out.push(cur);
+  return out;
+}
+
 export function chatView(state) {
   const { messages, suggests } = convStore.load(state.convId);
   const children = messages.map((m, i) => {
     const mine = m.role === "user";
-    const bubble = { type: "Card", key: "bubble-" + i, padding: 12, children: [{ type: "Text", key: "bt-" + i, text: m.text, textEn: m.textEn }] };
-    const row = mine ? [bubble] : [{ type: "CircleAvatar", key: "av-" + i, icon: "magic", radius: 14 }, bubble];
-    if (m.error) row.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, timeoutMs: 30000 } });
-    return { type: "Row", key: "row-" + i, mainAxisAlignment: mine ? "end" : "start", padding: { x: 8, y: 4 }, children: row };
+    const texts = m.textEn ? [{ type: "Text", key: `bt-${i}-0`, text: m.text, textEn: m.textEn }]
+      : chunks(m.text).map((t, j) => ({ type: "Text", key: `bt-${i}-${j}`, text: t }));
+    const kids = [{ type: "Card", key: "bubble-" + i, variant: mine ? "filled" : "outlined", maxWidthFraction: 0.85, padding: 12, children: texts }];
+    if (m.error) kids.push({ type: "TextButton", key: "retry-" + i, labelText: "Reintentar", labelTextEn: "Retry", onPressed: { event: "retry", arg: m.retry, timeoutMs: 30000 } });
+    return { type: "Column", key: "row-" + i, crossAxisAlignment: mine ? "end" : "start", padding: { x: 8, y: 4 }, children: kids };
   });
   if (messages.length && messages[messages.length - 1].role === "bot") {
     suggests.forEach((s, i) => children.push({ type: "ListTile", key: "sg-" + i, title: s, onTap: { event: "followup", arg: s, timeoutMs: 30000 } }));
@@ -33,7 +48,9 @@ export function chatView(state) {
         { type: "DropdownButton", key: "model", flex: 1, value: state.model, options: MODEL_LABELS.map((l) => ({ value: l, label: l })), onChanged: "model" },
         { type: "IconButton", key: "newchat", icon: "delete", labelText: "Nueva conversación", labelTextEn: "New chat", onPressed: { event: "newChat" }, confirm: "¿Borrar esta conversación?", confirmEn: "Delete this conversation?" },
       ] },
-      { type: "ListView", key: "msgs", flex: 1, stickToBottom: true, items: children },
+      { type: "ListView", key: "msgs", flex: 1, stickToBottom: true, items: children,
+        empty: { type: "Text", key: "empty", style: "p", color: "muted", textAlign: "center", padding: 24,
+          text: "Pregúntame lo que quieras, o elige una plantilla en Asistente.", textEn: "Ask me anything, or pick a template in Assistant." } },
       { type: "Row", key: "input-row", padding: 8, children: [
         { type: "TextField", key: "msg", flex: 1, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: { event: "send", timeoutMs: 30000 } },
         { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", onPressed: { event: "send", timeoutMs: 30000 } },
@@ -53,6 +70,7 @@ export async function onSend(state, text) {
 export async function runTurn(state, text) {
   const t0 = Date.now();
   const d = convStore.load(state.convId);
+  d.messages = d.messages.filter((m) => !(m.error && m.retry === text)); // a retry replaces its old error bubble
   const history = d.messages.filter((m) => !m.error);
   const last = history[history.length - 1];
   if (last && last.role === "user" && last.text === text) history.pop(); // chat() appends the prompt itself

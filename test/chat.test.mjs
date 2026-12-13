@@ -64,3 +64,43 @@ test("save guarda como maximo 40 mensajes", () => {
   assert.equal(messages.length, 40);
   assert.equal(messages[0].text, "m15");
 });
+
+test("chunks parte textos largos en trozos de max 2000 sin perder nada", async () => {
+  const { chunks } = await import("../src/chat.js");
+  const para = "a".repeat(1500) + "\n";
+  const long = para.repeat(3) + "b".repeat(4500);
+  const parts = chunks(long);
+  assert.equal(parts.join(""), long);
+  assert.ok(parts.every((p) => p.length <= 2000));
+  assert.equal(parts[0], para); // corta en el salto de línea, no a mitad de párrafo
+  assert.deepEqual(chunks("hola"), ["hola"]);
+  assert.deepEqual(chunks(""), [""]);
+});
+
+test("respuesta larga se dibuja completa en varios Text de la misma burbuja", () => {
+  install(async () => null);
+  const reply = ("x".repeat(1900) + "\n").repeat(3);
+  convStore.save("c1", { messages: [{ role: "bot", text: reply }], suggests: [] });
+  const ts = nodes(chatView(S())).filter((n) => /^bt-0-/.test(n.key || ""));
+  assert.equal(ts.length, 3);
+  assert.equal(ts.map((t) => t.text).join(""), reply);
+});
+
+test("reintentar quita la burbuja de error vieja (con éxito o con otro error)", async () => {
+  install(async () => { throw new Error("offline"); });
+  await onSend(S(), "hola");
+  await runTurn(S(), "hola");
+  await runTurn(S(), "hola");
+  assert.equal(convStore.load("c1").messages.filter((m) => m.error).length, 1);
+  install(async (url) => ok(url.endsWith("chatCustom") ? { choices: [{ message: { content: "ya" } }] } : { data: { data: [] } }));
+  convStore.save("c1", { messages: [{ role: "user", text: "hola" }, { role: "bot", text: "x", error: true, retry: "hola" }], suggests: [] });
+  await runTurn(S(), "hola");
+  assert.deepEqual(convStore.load("c1").messages, [{ role: "user", text: "hola" }, { role: "bot", text: "ya" }]);
+});
+
+test("chat vacío muestra una invitación", () => {
+  install(async () => null);
+  const list = nodes(chatView(S())).find((n) => n.key === "msgs");
+  assert.equal(list.items.length, 0);
+  assert.equal(list.empty.textEn, "Ask me anything, or pick a template in Assistant.");
+});
