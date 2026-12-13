@@ -46,10 +46,10 @@ function headers(secret) {
 
 const msg = (role, text) => ({ content: [{ text, type: "text" }], role });
 
-async function post(secret, path, body) {
+async function post(secret, path, { headers, body }) {
   let res;
   try {
-    res = await kino.fetch(BASE + path, { method: "POST", headers: headers(secret), body: JSON.stringify(body) });
+    res = await kino.fetch(BASE + path, { method: "POST", headers, body });
   } catch (e) {
     throw fail("network", String((e && e.message) || e));
   }
@@ -62,7 +62,9 @@ async function post(secret, path, body) {
 
 // history: [{role:"user"|"bot"|"assistant"|"system", text}]; bot replies go back as "system".
 // opts opcional: { system, temperature, topP, json }; solo se manda lo definido.
-export async function chat(secret, prompt, model, history = [], opts = {}) {
+export const STREAM_URL = BASE + "/api/v2/chatStream";
+// Headers + JSON body shared by chatCustom and chatStream.
+export function chatRequest(secret, prompt, model, history = [], opts = {}) {
   const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
   if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
@@ -70,7 +72,11 @@ export async function chat(secret, prompt, model, history = [], opts = {}) {
   if (opts.temperature !== undefined) body.temperature = opts.temperature;
   if (opts.topP !== undefined) body.top_p = opts.topP;
   if (opts.json) body.response_format = { type: "json_object" };
-  const json = await post(secret, "/api/v2/chatCustom", body);
+  return { headers: headers(secret), body: JSON.stringify(body) };
+}
+
+export async function chat(secret, prompt, model, history = [], opts = {}) {
+  const json = await post(secret, "/api/v2/chatCustom", chatRequest(secret, prompt, model, history, opts));
   const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;
@@ -79,7 +85,7 @@ export async function chat(secret, prompt, model, history = [], opts = {}) {
 // The service answers in the language of a leading system message (it defaults to English without one).
 export async function suggest(secret, answerText, model, lang = "es") {
   const ask = lang === "en" ? "Write the suggested questions in English." : "Escribe las preguntas sugeridas en español.";
-  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("system", ask), msg("assistant", answerText)], model });
+  const json = await post(secret, "/api/v1/suggestChatQuestion", { headers: headers(secret), body: JSON.stringify({ messages: [msg("system", ask), msg("assistant", answerText)], model }) });
   const list = json.data && json.data.data;
   return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
 }

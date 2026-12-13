@@ -40,10 +40,11 @@ test("history recortado a 20 y system primero", async () => {
   assert.equal(m[0].content[0].text, "sé breve");
   assert.equal(m[1].content[0].text, "m10");
 });
-test("sin caché: error 'Abre ClaudIA' sin vault ni fetch", async () => {
+test("sin caché: intenta kino.vault.get una vez; si falla, error 'Abre ClaudIA' sin fetch", async () => {
   const s = setup({ cache: false });
   await assert.rejects(() => proto_ai_ask({ prompt: "p" }), /Abre ClaudIA/);
-  assert.equal(s.vault + s.fetch, 0);
+  assert.equal(s.vault, 1);
+  assert.equal(s.fetch, 0);
 });
 test("pasa temperature, topP y json al cuerpo", async () => {
   const s = setup();

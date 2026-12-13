@@ -1,6 +1,6 @@
 import { MODEL_LABELS } from "./api.js";
 import { isSupporter, enter, welcomeView, KOFI, CAFECITO } from "./welcome.js";
-import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards } from "./chat.js";
+import { chatView, startTurn, runTurn, runSuggest, everyOf, revealStep, regen, runCards, streamDone } from "./chat.js";
 import { homeView, historyView } from "./home.js";
 import { listConvs, newId } from "./convs.js";
 import { assistantView, catView, pickPrompt } from "./assistant.js";
@@ -22,6 +22,7 @@ export async function screen({ state = {}, route, ...ctx } = {}) {
   return {
     type: "Scaffold", key: "root", ...(isImmersive(ctx) ? { immersive: true } : {}),
     body: v.body,
+    ...(Array.isArray(ctx.caps) && ctx.caps.includes("lifecycle") ? { lifecycle: { show: "lcShow", close: "lcClose" } } : {}),
     ...(everyOf(state) ? { every: everyOf(state) } : {}),
     ...(sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
@@ -30,6 +31,7 @@ export async function screen({ state = {}, route, ...ctx } = {}) {
   };
 }
 
+const draftKey = (id) => "draft:" + id;
 const fresh = (state) => { state.convId = newId(); state.reveal = null; };
 
 export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
@@ -43,7 +45,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "history": return { state: init(state), route: { push: "history" } };
     case "openCat": return { state: init(state), route: { push: "cat", params: { id: String(v) } } };
     case "asFilter": state.filter = v === "all" || pickPrompt(v + ":0") ? v : "all"; return { state: init(state) };
-    case "openConv": init(state); if (listConvs().some((e) => e.id === v)) { state.convId = v; state.reveal = null; return openChat(state); } return { state };
+    case "openConv": init(state); if (listConvs().some((e) => e.id === v)) { state.convId = v; state.reveal = null; state.inputs = { ...state.inputs, msg: kino.storage.get(draftKey(v)) || "" }; return openChat(state); } return { state };
     case "model": if (MODEL_LABELS.includes(v)) { state.model = v; kino.storage.set("model", v); } return { state: init(state) };
     case "share": return /^\d+$/.test(String(v)) && ctx.device !== "tv" ? { share: { key: "bubble-" + v } } : { state };
     case "newChat": init(state); fresh(state); state.inputs = { ...state.inputs, msg: "" }; return { state };
@@ -51,22 +53,29 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
     case "reveal": return revealStep(state);
     case "cards": try { return await runCards(state); } catch (e) { state.needCards = null; return { state }; }
     case "suggest": try { return await runSuggest(state); } catch (e) { state.needSuggest = false; return { state }; }
-    case "regen": init(state); return regen(state);
+    case "regen": init(state); return regen(state, ctx);
+    case "streamDone": return streamDone(state, arg ?? value);
+    case "lcShow": state.seen = (state.seen || 0) + 1; return { state };
+    case "lcClose": { // the unsent text of the chat field survives per conversation
+      const msg = String(state.inputs?.msg || "");
+      if (state.convId) { if (msg.trim()) kino.storage.set(draftKey(state.convId), msg); else kino.storage.remove(draftKey(state.convId)); }
+      return { state };
+    }
     case "homeSend": {
       init(state);
       const text = String(value ?? state.inputs?.homeMsg ?? "").trim();
-      if (!text || state.pending) return { state };
+      if (!text || state.pending || state.live) return { state };
       fresh(state);
-      const out = await startTurn(state, text, true);
+      const out = await startTurn(state, text, true, ctx);
       out.state.inputs = { ...state.inputs, homeMsg: "" };
       return { ...out, route: { push: "chat", params: { id: state.convId } } };
     }
     case "send": case "followup": case "retry": {
       init(state);
       const text = String(name === "send" ? value ?? state.inputs?.msg ?? "" : v ?? "").trim();
-      if (!text || state.pending) { state.ui = { ...state.ui, hidden: { ...state.ui?.hidden, typing: !state.pending } }; return { state }; }
-      const out = await startTurn(state, text, name !== "retry");
-      if (name === "send") out.state.inputs = { ...state.inputs, msg: "" };
+      if (!text || state.pending || state.live) { state.ui = { ...state.ui, hidden: { ...state.ui?.hidden, typing: !state.pending } }; return { state }; }
+      const out = await startTurn(state, text, name !== "retry", ctx);
+      if (name === "send") { out.state.inputs = { ...state.inputs, msg: "" }; kino.storage.remove(draftKey(state.convId)); }
       return out;
     }
     case "asPick": {

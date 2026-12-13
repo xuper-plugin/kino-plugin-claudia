@@ -40,10 +40,10 @@ function headers(secret) {
   };
 }
 var msg = (role, text) => ({ content: [{ text, type: "text" }], role });
-async function post(secret, path, body) {
+async function post(secret, path, { headers: headers2, body }) {
   let res;
   try {
-    res = await kino.fetch(BASE + path, { method: "POST", headers: headers(secret), body: JSON.stringify(body) });
+    res = await kino.fetch(BASE + path, { method: "POST", headers: headers2, body });
   } catch (e) {
     throw fail("network", String(e && e.message || e));
   }
@@ -57,7 +57,8 @@ async function post(secret, path, body) {
   if (!json) throw fail("bad_response", "begamob sin JSON");
   return json;
 }
-async function chat(secret, prompt, model, history = [], opts = {}) {
+var STREAM_URL = BASE + "/api/v2/chatStream";
+function chatRequest(secret, prompt, model, history = [], opts = {}) {
   const messages = history.map((h) => msg(h.role === "user" ? "user" : "system", h.text));
   if (opts.system) messages.unshift(msg("system", opts.system));
   messages.push(msg("user", prompt));
@@ -65,14 +66,17 @@ async function chat(secret, prompt, model, history = [], opts = {}) {
   if (opts.temperature !== void 0) body.temperature = opts.temperature;
   if (opts.topP !== void 0) body.top_p = opts.topP;
   if (opts.json) body.response_format = { type: "json_object" };
-  const json = await post(secret, "/api/v2/chatCustom", body);
+  return { headers: headers(secret), body: JSON.stringify(body) };
+}
+async function chat(secret, prompt, model, history = [], opts = {}) {
+  const json = await post(secret, "/api/v2/chatCustom", chatRequest(secret, prompt, model, history, opts));
   const text = json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content;
   if (typeof text !== "string" || !text) throw fail("bad_response", "respuesta sin contenido");
   return text;
 }
 async function suggest(secret, answerText, model, lang = "es") {
   const ask = lang === "en" ? "Write the suggested questions in English." : "Escribe las preguntas sugeridas en espa\xF1ol.";
-  const json = await post(secret, "/api/v1/suggestChatQuestion", { messages: [msg("system", ask), msg("assistant", answerText)], model });
+  const json = await post(secret, "/api/v1/suggestChatQuestion", { headers: headers(secret), body: JSON.stringify({ messages: [msg("system", ask), msg("assistant", answerText)], model }) });
   const list = json.data && json.data.data;
   return Array.isArray(list) ? list.filter((s) => typeof s === "string") : [];
 }
@@ -197,20 +201,23 @@ function cached(maxAge) {
     return null;
   }
 }
+async function fromVault() {
+  const blob = await kino.vault.get();
+  if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inv\xE1lido"), { code: "unavailable" });
+  const c = decrypt(blob);
+  if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+  try {
+    kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
+    kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
+  } catch (e) {
+  }
+  return c;
+}
 async function getSecret() {
   const fresh2 = cached(FRESH_MS);
   if (fresh2) return fresh2;
   try {
-    const blob = await kino.vault.get();
-    if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inv\xE1lido"), { code: "unavailable" });
-    const c = decrypt(blob);
-    if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
-    try {
-      kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
-      kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
-    } catch (e) {
-    }
-    return c;
+    return await fromVault();
   } catch (e) {
     const old = cached(MAX_MS);
     if (old) return old;
@@ -218,7 +225,14 @@ async function getSecret() {
   }
 }
 async function getCachedSecret() {
-  const c = cached(MAX_MS);
+  let c = cached(MAX_MS);
+  if (!c) {
+    try {
+      c = await fromVault();
+    } catch (e) {
+      c = null;
+    }
+  }
   if (!c) throw Object.assign(new Error("Abre ClaudIA una vez para activarla."), { code: "unavailable" });
   return c;
 }
@@ -498,6 +512,13 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   }
   return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
 }
+var liveBubble = () => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: [
+  { type: "Row", key: "bh-live", crossAxisAlignment: "center", gap: 8, children: [
+    { type: "CircleAvatar", key: "av-live", image: LOGO, radius: 14, labelText: "ClaudIA" },
+    { type: "Text", key: "bn-live", style: "p", bold: true, weight: 1, text: "ClaudIA" }
+  ] },
+  { type: "Text", key: "live", text: "\u2026" }
+] });
 var typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
   { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
   { type: "CircularProgressIndicator", key: "typing-ld" },
@@ -510,13 +531,15 @@ function chatView(state, ctx = {}) {
   const imm = isImmersive(ctx);
   const rev = state.reveal && state.reveal.conv === state.convId ? state.reveal : null;
   const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId;
-  const busy = mine || !!rev;
+  const live = !!state.live && state.live.convId === state.convId;
+  const busy = mine || live || !!rev;
   const items = [];
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
     else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
   });
+  if (live) items.push(liveBubble());
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
       { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
@@ -545,7 +568,7 @@ function chatView(state, ctx = {}) {
       ...messages.length ? [] : [startsStrip()],
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
         { type: "TextField", key: "msg", weight: 1, maxLength: 2e3, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND }
+        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine || live, onPressed: SEND }
       ] },
       ...bottomSpace(ctx, "in-bottom")
     ] }
@@ -561,18 +584,57 @@ async function onSend(state, text) {
 var hide = (state) => {
   state.ui = { ...state.ui, hidden: { ...state.ui && state.ui.hidden, typing: true } };
 };
-async function startTurn(state, text, push) {
+async function startTurn(state, text, push, ctx = {}) {
   if (push) await onSend(state, text);
   try {
-    await getSecret();
-    state.pending = { text, convId: state.convId };
+    const { jwtSecret } = await getSecret();
     state.needSuggest = false;
     state.needCards = null;
     state.reveal = null;
+    if (canStream(state, ctx)) {
+      const cid = state.convId;
+      state.live = { convId: cid, text };
+      const { headers: headers2, body } = chatRequest(jwtSecret, text, MODELS[state.model], historyFor(cid, text), { system: system() });
+      return { state, stream: { key: "live", request: { url: STREAM_URL, method: "POST", headers: headers2, body }, format: "sse", pick: "data.content", done: "streamDone" } };
+    }
+    state.pending = { text, convId: state.convId };
   } catch (e) {
     fail2(state, text, e, state.convId);
   }
   return { state };
+}
+var canStream = (state, ctx) => Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
+var system = () => isEs() ? SYSTEM_ES : SYSTEM_EN;
+function historyFor(cid, text) {
+  const history = convStore.load(cid).messages.filter((m) => !m.error);
+  const last = history[history.length - 1];
+  if (last && last.role === "user" && last.text === text) history.pop();
+  return history.slice(-20);
+}
+function streamDone(state, arg = {}) {
+  const live = state.live;
+  state.live = null;
+  if (!live) return { state };
+  const text = typeof arg.text === "string" ? arg.text.trim() : "";
+  if (text && (!arg.error || arg.error === "cancelled")) {
+    const d = convStore.load(live.convId);
+    d.messages = d.messages.filter((m) => !(m.error && m.retry === live.text));
+    saveReply(state, live.convId, d, text, false);
+  } else state.pending = { text: live.text, convId: live.convId };
+  return { state };
+}
+function saveReply(state, cid, d, raw, reveal) {
+  const reply = raw.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+  const { text: clean, titles } = parseTitles(reply);
+  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...titles.length ? { titles } : {} });
+  d.suggests = [];
+  convStore.save(cid, d);
+  state.pending = null;
+  state.needSuggest = cid;
+  state.needCards = titles.length ? cid : null;
+  const steps = reveal ? revealPlan(clean) : 0;
+  if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
+  hide(state);
 }
 function fail2(state, text, e, cid = state.convId) {
   if (e && e.code === "unauthorized") clearSecret();
@@ -604,21 +666,8 @@ async function runTurn(state, text = state.pending && state.pending.text) {
   try {
     const d = convStore.load(cid);
     d.messages = d.messages.filter((m) => !(m.error && m.retry === text));
-    const history = d.messages.filter((m) => !m.error);
-    const last = history[history.length - 1];
-    if (last && last.role === "user" && last.text === text) history.pop();
     const { jwtSecret } = await getSecret();
-    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
-    const { text: clean, titles } = parseTitles(reply);
-    d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...titles.length ? { titles } : {} });
-    d.suggests = [];
-    convStore.save(cid, d);
-    state.pending = null;
-    state.needSuggest = cid;
-    state.needCards = titles.length ? cid : null;
-    const steps = revealPlan(clean);
-    if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
-    hide(state);
+    saveReply(state, cid, d, await chat(jwtSecret, text, MODELS[state.model], historyFor(cid, text), { system: system() }), true);
   } catch (e) {
     fail2(state, text, e, cid);
   }
@@ -638,8 +687,8 @@ async function runSuggest(state) {
   }
   return { state };
 }
-async function regen(state) {
-  if (state.pending) return { state };
+async function regen(state, ctx = {}) {
+  if (state.pending || state.live) return { state };
   const d = convStore.load(state.convId);
   const u = d.messages.map((m) => m.role).lastIndexOf("user");
   if (u < 0) return { state };
@@ -647,7 +696,7 @@ async function regen(state) {
   d.messages = d.messages.slice(0, u + 1);
   d.suggests = [];
   convStore.save(state.convId, d);
-  return startTurn(state, text, false);
+  return startTurn(state, text, false, ctx);
 }
 async function runCards(state) {
   const cid = typeof state.needCards === "string" ? state.needCards : state.convId;
@@ -869,6 +918,7 @@ async function screen({ state = {}, route, ...ctx } = {}) {
     key: "root",
     ...isImmersive(ctx) ? { immersive: true } : {},
     body: v.body,
+    ...Array.isArray(ctx.caps) && ctx.caps.includes("lifecycle") ? { lifecycle: { show: "lcShow", close: "lcClose" } } : {},
     ...everyOf(state) ? { every: everyOf(state) } : {},
     ...sub ? {} : { bottomNavigationBar: { type: "NavigationBar", key: "nav", value: assistant ? "assistant" : "chat", onChanged: "tab", items: [
       { key: "chat", icon: "magic", label: "Chat", labelEn: "Chat" },
@@ -876,6 +926,7 @@ async function screen({ state = {}, route, ...ctx } = {}) {
     ] } }
   };
 }
+var draftKey = (id) => "draft:" + id;
 var fresh = (state) => {
   state.convId = newId();
   state.reveal = null;
@@ -908,6 +959,7 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       if (listConvs().some((e) => e.id === v)) {
         state.convId = v;
         state.reveal = null;
+        state.inputs = { ...state.inputs, msg: kino.storage.get(draftKey(v)) || "" };
         return openChat(state);
       }
       return { state };
@@ -949,13 +1001,26 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
       }
     case "regen":
       init(state);
-      return regen(state);
+      return regen(state, ctx);
+    case "streamDone":
+      return streamDone(state, arg ?? value);
+    case "lcShow":
+      state.seen = (state.seen || 0) + 1;
+      return { state };
+    case "lcClose": {
+      const msg2 = String(state.inputs?.msg || "");
+      if (state.convId) {
+        if (msg2.trim()) kino.storage.set(draftKey(state.convId), msg2);
+        else kino.storage.remove(draftKey(state.convId));
+      }
+      return { state };
+    }
     case "homeSend": {
       init(state);
       const text = String(value ?? state.inputs?.homeMsg ?? "").trim();
-      if (!text || state.pending) return { state };
+      if (!text || state.pending || state.live) return { state };
       fresh(state);
-      const out = await startTurn(state, text, true);
+      const out = await startTurn(state, text, true, ctx);
       out.state.inputs = { ...state.inputs, homeMsg: "" };
       return { ...out, route: { push: "chat", params: { id: state.convId } } };
     }
@@ -964,12 +1029,15 @@ async function screenEvent({ name, value, arg, state = {}, ...ctx } = {}) {
     case "retry": {
       init(state);
       const text = String(name === "send" ? value ?? state.inputs?.msg ?? "" : v ?? "").trim();
-      if (!text || state.pending) {
+      if (!text || state.pending || state.live) {
         state.ui = { ...state.ui, hidden: { ...state.ui?.hidden, typing: !state.pending } };
         return { state };
       }
-      const out = await startTurn(state, text, name !== "retry");
-      if (name === "send") out.state.inputs = { ...state.inputs, msg: "" };
+      const out = await startTurn(state, text, name !== "retry", ctx);
+      if (name === "send") {
+        out.state.inputs = { ...state.inputs, msg: "" };
+        kino.storage.remove(draftKey(state.convId));
+      }
       return out;
     }
     case "asPick": {

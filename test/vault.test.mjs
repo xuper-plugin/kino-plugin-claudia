@@ -65,6 +65,7 @@ test("la puerta usa la caché de hasta 7 días sin tocar el vault", async () => 
   assert.equal((await getCachedSecret()).jwtSecret, "test-secret");
   assert.equal(h.calls(), 1);
   age(h, 8 * D);
+  globalThis.kino.vault.get = async () => { throw Object.assign(new Error("x"), { code: "permission_denied" }); }; // Kino viejo
   await assert.rejects(() => getCachedSecret(), /Abre ClaudIA/);
 });
 

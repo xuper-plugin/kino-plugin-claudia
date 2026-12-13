@@ -2930,6 +2930,7 @@ export function checkScreenTree(value, lang = "es", widgets = WIDGETS, { allowSe
   const dropped = [];
   const v = wire(value);
   let every = [];
+  let lifecycle = null;
   let layout = SCREEN_LAYOUT.values[0];
   const tree = cappedLog((line) => dropped.push(line), "screen", (capped) => {
     if (!isObj(v)) { capped("screen: the tree is not a JSON object"); return null; }
@@ -2938,10 +2939,11 @@ export function checkScreenTree(value, lang = "es", widgets = WIDGETS, { allowSe
     if (root !== null) {
       every = timersOf(opt(v, "every"), capped);
       layout = layoutFor(root, opt(v, SCREEN_LAYOUT.field), "screen", capped);
+      lifecycle = lifecycleOf(opt(v, "lifecycle"), capped);
     }
     return root;
   });
-  return { tree, dropped, every, layout };
+  return { tree, dropped, every, layout, lifecycle };
 }
 
 /** contract.manifest.screen.layout (Task 14): the screen result's `layout` field and its values, the default first. */
@@ -2978,9 +2980,28 @@ export function checkScreenTimers(value) {
 }
 
 /**
- * PluginScreenOutput.timersOf: `every` is `{ ms, event }` or a list of at most maxTimers; each needs a valid event name
+ * PluginScreenOutput.timersOf: `every` is `{ ms, event, steady? }` or a list of at most maxTimers; each needs a valid event name
  * (never `open`, never repeated) and a number `ms`, raised to minTimerMs or lowered to maxTimerMs (whole milliseconds).
  */
+/**
+ * PluginScreenOutput.lifecycleOf: the root's `lifecycle` `{ ready?, show?, hide?, close? }`; each value a valid event name (never
+ * `open`), any other entry dropped, logged. `{ ready, show, hide, close }` (null for the missing), or null when none is valid.
+ */
+export function lifecycleOf(raw, log) {
+  if (absent(raw)) return null;
+  if (!isObj(raw)) { log("screen: lifecycle is not an object, dropped"); return null; }
+  const out = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (!LIFECYCLE_KEYS.includes(k)) log(`screen: lifecycle.${k} is not ready, show, hide or close, dropped`);
+    else if (typeof v !== "string" || !ID.test(v)) log(`screen: lifecycle.${k} ${fmt(v)} is not a valid event name, dropped`);
+    else if (v === RESERVED_EVENT) log(`screen: lifecycle.${k} event "${RESERVED_EVENT}" is reserved, dropped`);
+    else out[k] = v;
+  }
+  if (Object.keys(out).length === 0) return null;
+  return { ready: out.ready ?? null, show: out.show ?? null, hide: out.hide ?? null, close: out.close ?? null };
+}
+const LIFECYCLE_KEYS = contract.manifest.screen.lifecycle.events;
+
 function timersOf(raw, log) {
   if (absent(raw)) return [];
   let list;
@@ -3002,12 +3023,14 @@ function timersOf(raw, log) {
     if (v < LIMITS.minTimerMs) { ms = LIMITS.minTimerMs; log(`${where} ms ${fmt(v)} is below ${LIMITS.minTimerMs}, raised to ${LIMITS.minTimerMs}`); }
     else if (v > LIMITS.maxTimerMs) { ms = LIMITS.maxTimerMs; log(`${where} ms ${fmt(v)} is above ${LIMITS.maxTimerMs}, lowered to ${LIMITS.maxTimerMs}`); }
     else ms = Math.floor(v);
-    out.push({ ms, event });
+    const sv = opt(t, "steady");
+    if (sv !== undefined && sv !== null && typeof sv !== "boolean") log(`${where} steady ${fmt(sv)} is not true or false, ignored`);
+    out.push(sv === true ? { ms, event, steady: true } : { ms, event });
   });
   return out;
 }
 
-const EMPTY_ANSWER = { state: null, dialog: null, sheet: null, menu: null, toast: null, go: null, route: null, close: false, focus: null, config: null, ui: [] };
+const EMPTY_ANSWER = { state: null, dialog: null, sheet: null, menu: null, toast: null, go: null, route: null, close: false, focus: null, config: null, ui: [], stream: null };
 export { EMPTY_ANSWER };
 
 /**
@@ -3051,11 +3074,11 @@ export function forDismiss(a, log) {
  * `sheet`, `menu`, `focus`, `go` and `route` dropped, each logged.
  */
 export function forTimer(a, log) {
-  const fields = ["dialog", "sheet", "menu", "focus", "go", "route", "share", "enableJob"].filter((f) => a[f]);
+  const fields = ["dialog", "sheet", "menu", "focus", "go", "route", "share", "enableJob", "stream"].filter((f) => a[f]);
   if (a.ui && a.ui.length > 0) fields.push("ui");
   if (fields.length === 0) return a;
   for (const f of fields) log(`screen: a timer's answer.${f} is dropped (a timer's answer keeps only ${S.timerAnswerFields.join(", ")})`);
-  return { ...a, dialog: null, sheet: null, menu: null, focus: null, go: null, route: null, share: null, enableJob: null, ui: [] };
+  return { ...a, dialog: null, sheet: null, menu: null, focus: null, go: null, route: null, share: null, enableJob: null, stream: null, ui: [] };
 }
 
 /**
@@ -3129,7 +3152,40 @@ function answerOf(o, lang, log, allowSeries = true, settings = null, apiVersion 
   const config = configOf(opt(o, "config"), settings, log);
   // Last, so its log lines come after the other fields' (as a panel answer's always did).
   const ui = reader.uiOf(opt(o, "ui"), "screen: answer");
-  return { state, dialog, sheet, menu, toast, go, route, close: opt(o, "close") === true, focus, config, ui, share: shareOf(opt(o, "share"), log), enableJob: enableJobOf(opt(o, "enableJob"), log) };
+  return { state, dialog, sheet, menu, toast, go, route, close: opt(o, "close") === true, focus, config, ui, share: shareOf(opt(o, "share"), log), enableJob: enableJobOf(opt(o, "enableJob"), log), stream: streamOf(opt(o, "stream"), log) };
+}
+
+/**
+ * PluginScreenOutput.streamOf: an answer's `stream`, `{ key, request: { url, method?, headers?, body? }, format: "sse", pick: "a.b", done, timeoutMs? }`,
+ * as `{ key, url, method, headers, body, pick: [..], done, timeoutMs }`; a bad shape is dropped, logged. Null when none.
+ */
+function streamOf(raw, log) {
+  if (absent(raw)) return null;
+  const bad = (why) => { log(`screen: answer.stream ${why}, dropped`); return null; };
+  if (!isObj(raw)) return bad("is not an object");
+  const key = opt(raw, "key");
+  if (typeof key !== "string" || !ID.test(key)) return bad(`key ${fmt(key)} is not a valid key`);
+  if (opt(raw, "format") !== "sse") return bad(`format ${fmt(opt(raw, "format"))} is not "sse"`);
+  const req = opt(raw, "request");
+  if (!isObj(req)) return bad("request is not an object");
+  const url = opt(req, "url");
+  if (typeof url !== "string" || !/^https:\/\/[^\s/]+/i.test(url)) return bad("request.url is not an https address");
+  const body = opt(req, "body");
+  if (!absent(body) && typeof body !== "string") return bad("request.body is not a string");
+  const m = opt(req, "method");
+  if (!absent(m) && m !== "GET" && m !== "POST") return bad(`request.method ${fmt(m)} is not GET or POST`);
+  const headers = opt(req, "headers");
+  if (!absent(headers) && (!isObj(headers) || Object.values(headers).some((v) => typeof v !== "string"))) return bad("request.headers is not an object of strings");
+  const pick = opt(raw, "pick");
+  const path = typeof pick === "string" ? pick.split(".") : [];
+  if (path.length === 0 || path.some((p) => p === "")) return bad(`pick ${fmt(pick)} is not a path with dots`);
+  const done = opt(raw, "done");
+  if (typeof done !== "string" || !ID.test(done) || done === RESERVED_EVENT) return bad(`done ${fmt(done)} is not a valid event name`);
+  const t = opt(raw, "timeoutMs");
+  let timeoutMs = LIMITS.streamTimeoutMs;
+  if (typeof t === "number" && Number.isFinite(t)) timeoutMs = Math.min(LIMITS.streamMaxTimeoutMs, Math.max(LIMITS.streamMinTimeoutMs, Math.floor(t)));
+  else if (!absent(t)) log(`screen: answer.stream timeoutMs ${fmt(t)} is not a number, ${timeoutMs} used`);
+  return { key, url, method: m ?? (typeof body === "string" ? "POST" : "GET"), headers: headers ?? {}, body: typeof body === "string" ? body : null, pick: path, done, timeoutMs };
 }
 
 /** PluginScreenOutput.enableJobOf: an answer's `enableJob`, a job id; anything else dropped, logged. */
@@ -3414,7 +3470,7 @@ export function printScreenTree(n) {
 
 /** The summary of an answer's fields, as the shared case table spells it. */
 export function answerFields(a) {
-  return [a.state && "state", a.dialog && "dialog", a.sheet && "sheet", a.menu && "menu", a.toast && "toast", a.go && "go", a.route && "route", a.close && "close", a.focus && "focus", a.config && "config", a.ui && a.ui.length > 0 && "ui", a.share && "share"].filter(Boolean);
+  return [a.state && "state", a.dialog && "dialog", a.sheet && "sheet", a.menu && "menu", a.toast && "toast", a.go && "go", a.route && "route", a.close && "close", a.focus && "focus", a.config && "config", a.ui && a.ui.length > 0 && "ui", a.share && "share", a.stream && "stream"].filter(Boolean);
 }
 
 // ---------- forms (ScreenPatterns, ScreenForms) ----------

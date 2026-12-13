@@ -1,5 +1,5 @@
 // Chat route: bubbles + follow-ups. History lives in kino.storage per convId (convs.js); state carries {tab, convId, model, pending, reveal}.
-import { MODELS, MODEL_LABELS, chat, suggest } from "./api.js";
+import { MODELS, MODEL_LABELS, chat, chatRequest, STREAM_URL, suggest } from "./api.js";
 import { getSecret, clearSecret } from "./vault.js";
 import { isEs } from "./strings.js";
 import { LOGO, isImmersive, topSpace, bottomSpace, pic } from "./ui.js";
@@ -140,6 +140,15 @@ function botRow(m, i, { tv, last, busy, shown, cardsLoading }) {
   return { type: "Column", key: "row-" + i, crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: kids };
 }
 
+// While a stream runs: the bot bubble whose Text (key "live") Kino fills by itself.
+const liveBubble = () => ({ type: "Column", key: "row-live", crossAxisAlignment: "start", gap: 4, padding: { x: 12, y: 4 }, children: [
+  { type: "Row", key: "bh-live", crossAxisAlignment: "center", gap: 8, children: [
+    { type: "CircleAvatar", key: "av-live", image: LOGO, radius: 14, labelText: "ClaudIA" },
+    { type: "Text", key: "bn-live", style: "p", bold: true, weight: 1, text: "ClaudIA" },
+  ] },
+  { type: "Text", key: "live", text: "…" },
+] });
+
 // The "typing" bubble always exists in the tree; `hidden` follows the pending turn.
 const typingBubble = (pending) => ({ type: "Row", key: "typing", hidden: !pending, crossAxisAlignment: "center", gap: 8, padding: { x: 12, y: 4 }, children: [
   { type: "CircleAvatar", key: "typing-av", image: LOGO, radius: 14, labelText: "ClaudIA" },
@@ -156,13 +165,15 @@ export function chatView(state, ctx = {}) {
   const imm = isImmersive(ctx);
   const rev = state.reveal && state.reveal.conv === state.convId ? state.reveal : null;
   const mine = !!state.pending && (state.pending.convId || state.convId) === state.convId; // a turn pending for ANOTHER conversation shows nothing here
-  const busy = mine || !!rev;
+  const live = !!state.live && state.live.convId === state.convId;
+  const busy = mine || live || !!rev;
   const items = [];
   messages.forEach((m, i) => {
     if (needSep(m, messages[i - 1])) items.push(sepNode(m, i));
     if (m.role === "user") items.push(userRow(m, i));
     else items.push(botRow(m, i, { tv, last: i === messages.length - 1, busy, shown: rev && rev.at === i ? shownText(m.text, rev.step, rev.steps) : m.text, cardsLoading: state.needCards === state.convId && i === messages.length - 1 }));
   });
+  if (live) items.push(liveBubble());
   if (messages.length && messages[messages.length - 1].role === "bot" && !messages[messages.length - 1].error && suggests.length && !busy) {
     suggests.slice(0, 2).forEach((s, i) => items.push({ type: "Card", key: "sg-" + i, variant: "filled", background: "surfaceVariant", radius: "large", padding: 12, margin: { x: 12, y: 4 }, onTap: follow(s), children: [
       { type: "Row", key: "sg-r" + i, crossAxisAlignment: "center", gap: 8, children: [
@@ -189,7 +200,7 @@ export function chatView(state, ctx = {}) {
       ...(messages.length ? [] : [startsStrip()]),
       { type: "Row", key: "input-row", padding: 8, crossAxisAlignment: "center", gap: 8, children: [
         { type: "TextField", key: "msg", weight: 1, maxLength: 2000, multiline: true, maxLines: 4, hint: "Escribe un mensaje", hintEn: "Type a message", onSubmitted: SEND },
-        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine, onPressed: SEND },
+        { type: "IconButton", key: "send", icon: "send", labelText: "Enviar", labelTextEn: "Send", loading: mine || live, onPressed: SEND },
       ] },
       ...bottomSpace(ctx, "in-bottom"),
     ] },
@@ -207,18 +218,64 @@ export async function onSend(state, text) {
 const hide = (state) => { state.ui = { ...state.ui, hidden: { ...(state.ui && state.ui.hidden), typing: true } }; };
 
 // The person's event: warm the vault cache (ticks cannot read the vault), then leave the turn pending for the "reply" tic.
-export async function startTurn(state, text, push) {
+export async function startTurn(state, text, push, ctx = {}) {
   if (push) await onSend(state, text);
   try {
-    await getSecret();
-    state.pending = { text, convId: state.convId };
+    const { jwtSecret } = await getSecret();
     state.needSuggest = false;
     state.needCards = null;
     state.reveal = null;
+    if (canStream(state, ctx)) {
+      const cid = state.convId;
+      state.live = { convId: cid, text };
+      const { headers, body } = chatRequest(jwtSecret, text, MODELS[state.model], historyFor(cid, text), { system: system() });
+      return { state, stream: { key: "live", request: { url: STREAM_URL, method: "POST", headers, body }, format: "sse", pick: "data.content", done: "streamDone" } };
+    }
+    state.pending = { text, convId: state.convId };
   } catch (e) {
     fail(state, text, e, state.convId);
   }
   return { state };
+}
+
+// Real streaming only with Kino's "stream" cap and a model whose chatStream works (Gemini and DeepSeek fail there).
+const canStream = (state, ctx) => Array.isArray(ctx.caps) && ctx.caps.includes("stream") && (state.model === "GPT-4o" || state.model === "GPT-4o mini");
+const system = () => (isEs() ? SYSTEM_ES : SYSTEM_EN);
+
+// The history sent with a prompt: no error bubbles, no 20+ tail, and without the prompt itself (the request appends it).
+function historyFor(cid, text) {
+  const history = convStore.load(cid).messages.filter((m) => !m.error);
+  const last = history[history.length - 1];
+  if (last && last.role === "user" && last.text === text) history.pop();
+  return history.slice(-20);
+}
+
+// The stream's end: save what arrived; with nothing, fall back to the classic reply tic.
+export function streamDone(state, arg = {}) {
+  const live = state.live;
+  state.live = null;
+  if (!live) return { state };
+  const text = typeof arg.text === "string" ? arg.text.trim() : "";
+  if (text && (!arg.error || arg.error === "cancelled")) {
+    const d = convStore.load(live.convId);
+    d.messages = d.messages.filter((m) => !(m.error && m.retry === live.text));
+    saveReply(state, live.convId, d, text, false);
+  } else state.pending = { text: live.text, convId: live.convId };
+  return { state };
+}
+
+function saveReply(state, cid, d, raw, reveal) {
+  const reply = raw.replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
+  const { text: clean, titles } = parseTitles(reply);
+  d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...(titles.length ? { titles } : {}) });
+  d.suggests = [];
+  convStore.save(cid, d);
+  state.pending = null;
+  state.needSuggest = cid;
+  state.needCards = titles.length ? cid : null;
+  const steps = reveal ? revealPlan(clean) : 0;
+  if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
+  hide(state);
 }
 
 function fail(state, text, e, cid = state.convId) {
@@ -245,21 +302,8 @@ export async function runTurn(state, text = state.pending && state.pending.text)
   try {
     const d = convStore.load(cid);
     d.messages = d.messages.filter((m) => !(m.error && m.retry === text)); // a retry replaces its old error bubble
-    const history = d.messages.filter((m) => !m.error);
-    const last = history[history.length - 1];
-    if (last && last.role === "user" && last.text === text) history.pop(); // chat() appends the prompt itself
     const { jwtSecret } = await getSecret();
-    const reply = (await chat(jwtSecret, text, MODELS[state.model], history.slice(-20), { system: isEs() ? SYSTEM_ES : SYSTEM_EN })).replace(/\*\*(.+?)\*\*/g, "$1").replace(/^#{1,6}\s+/gm, "");
-    const { text: clean, titles } = parseTitles(reply);
-    d.messages.push({ role: "bot", text: clean || reply, at: Date.now(), ...(titles.length ? { titles } : {}) });
-    d.suggests = [];
-    convStore.save(cid, d);
-    state.pending = null;
-    state.needSuggest = cid;
-    state.needCards = titles.length ? cid : null;
-    const steps = revealPlan(clean);
-    if (steps) state.reveal = { conv: cid, at: Math.min(d.messages.length, 40) - 1, step: 1, steps };
-    hide(state);
+    saveReply(state, cid, d, await chat(jwtSecret, text, MODELS[state.model], historyFor(cid, text), { system: system() }), true);
   } catch (e) { fail(state, text, e, cid); }
   return { state };
 }
@@ -280,8 +324,8 @@ export async function runSuggest(state) {
 }
 
 // Regenerate: drop everything after the last question and ask it again (two phases, like a send).
-export async function regen(state) {
-  if (state.pending) return { state };
+export async function regen(state, ctx = {}) {
+  if (state.pending || state.live) return { state };
   const d = convStore.load(state.convId);
   const u = d.messages.map((m) => m.role).lastIndexOf("user");
   if (u < 0) return { state };
@@ -289,7 +333,7 @@ export async function regen(state) {
   d.messages = d.messages.slice(0, u + 1);
   d.suggests = [];
   convStore.save(state.convId, d);
-  return startTurn(state, text, false);
+  return startTurn(state, text, false, ctx);
 }
 
 // The "cards" tic (after the reply): resolve the last answer's titles and save the cards on that message. Never throws.

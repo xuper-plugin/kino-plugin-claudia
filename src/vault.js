@@ -35,30 +35,33 @@ function cached(maxAge) {
   } catch (e) { return null; }
 }
 
+async function fromVault() {
+  const blob = await kino.vault.get();
+  if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inválido"), { code: "unavailable" });
+  const c = decrypt(blob);
+  if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
+  try {
+    kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
+    kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
+  } catch (e) { /* sin caché: se renueva en la próxima apertura */ }
+  return c;
+}
+
 /** { jwtSecret } del Vault (caché < 1 h; si el vault falla, la caché < 7 días). Llamar SOLO desde una llamada de la persona. */
 export async function getSecret() {
   const fresh = cached(FRESH_MS);
   if (fresh) return fresh;
-  try {
-    const blob = await kino.vault.get();
-    if (!validBlob(blob)) throw Object.assign(new Error("vault: blob inválido"), { code: "unavailable" });
-    const c = decrypt(blob);
-    if (!c) throw Object.assign(new Error("vault: no descifra"), { code: "unavailable" });
-    try {
-      kino.storage.set(KEY, JSON.stringify({ v: 1, iv: blob.iv, data: blob.data }), { ttlMs: MAX_MS });
-      kino.storage.set(AT_KEY, String(Date.now()), { ttlMs: MAX_MS });
-    } catch (e) { /* sin caché: se renueva en la próxima apertura */ }
-    return c;
-  } catch (e) {
+  try { return await fromVault(); } catch (e) {
     const old = cached(MAX_MS);
     if (old) return old;
     throw e;
   }
 }
 
-/** Para la puerta: solo la caché (hasta 7 días), nunca el vault. */
+/** Para la puerta: la caché (hasta 7 días); sin ella, kino.vault.get() (Kino nuevo responde desde la puerta; el viejo falla). */
 export async function getCachedSecret() {
-  const c = cached(MAX_MS);
+  let c = cached(MAX_MS);
+  if (!c) { try { c = await fromVault(); } catch (e) { c = null; } }
   if (!c) throw Object.assign(new Error("Abre ClaudIA una vez para activarla."), { code: "unavailable" });
   return c;
 }
