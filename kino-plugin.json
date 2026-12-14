@@ -1,14 +1,14 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
   "description": "ClaudIA: asistente de chat con inteligencia artificial.",
   "descriptionEn": "ClaudIA: an AI chat assistant.",
   "author": "xuper-plugin",
-  "discoverable": false,
+  "discoverable": true,
   "capabilities": [
     "screen",
     "vault",
@@ -37,7 +37,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "d0e0832a8b7e2dd1ffe8d6ab449f4814556179ab4b1c4eaca13fc1e9447f1147638bb9246f377203927e79de3898066ec72c1b3f8922cfa31988624ccc049c03"
+    "value": "bf8eb681ef547005bd77ae4af33849ee6e45db8cc279e52bcb16abec57ff068447ecb71baac350441da6eab4981915e96cd18bfab0a65249c3f3376288a0bc0a"
   },
   "secrets": {
     "constKey": {
