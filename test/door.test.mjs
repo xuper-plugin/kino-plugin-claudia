@@ -136,3 +136,42 @@ test("kit: Kino valida la respuesta de models contra el out declarado", () => {
   assert.doesNotMatch(out, /bad_output|dropped/);
   assert.match(out, /GPT-4o mini/);
 });
+
+import { proto_ai_askStream } from "../src/door.js";
+import { readFileSync } from "node:fs";
+test("askStream: la petición SSE de chatStream con GPT-4o mini por defecto, sin fetch", async () => {
+  const s = setup();
+  const r = await proto_ai_askStream({ prompt: "p", system: "sé breve", language: "en", history: [{ role: "user", text: "a" }] });
+  assert.equal(s.fetch, 0);
+  assert.equal(r.request.url, "https://chatapi.begamob.com/api/v2/chatStream");
+  assert.equal(r.request.method, "POST");
+  assert.match(r.request.headers.authorization, /^Bearer /);
+  assert.deepEqual([r.format, r.pick], ["sse", "data.content"]);
+  const body = JSON.parse(r.request.body);
+  assert.equal(body.model, "gpt-4o-mini");
+  assert.equal(body.messages.length, 3); // system + history + prompt
+  assert.match(body.messages[0].content[0].text, /sé breve[\s\S]*código en/);
+});
+test("askStream: GPT-4o sí; Gemini, DeepSeek, Kilo y rangos malos -> bad_input", async () => {
+  setup();
+  assert.equal(JSON.parse((await proto_ai_askStream({ prompt: "p", model: "GPT-4o" })).request.body).model, "gpt-4o");
+  for (const a of [{ model: "Gemini 2.0" }, { model: "DeepSeek AI" }, { model: "Kilo" }, { model: "nope" }, { maxTokens: 5000 }])
+    await assert.rejects(() => proto_ai_askStream({ prompt: "p", ...a }), (e) => e.code === "bad_input");
+});
+test("askStream solo en enhancements 38: un Kino sin llamadas de stream no rechaza el manifiesto", () => {
+  const m = JSON.parse(readFileSync(new URL("../kino-plugin.json", import.meta.url), "utf8"));
+  assert.equal(m.provides.ai.calls.askStream, undefined);
+  const e = m.enhancements["38"].provides.ai.calls;
+  assert.equal(e.askStream.out, "stream");
+  assert.deepEqual(Object.keys(e).filter((k) => k !== "askStream"), Object.keys(m.provides.ai.calls));
+  assert.deepEqual(m.enhancements["38"].provides.ai.types, m.provides.ai.types);
+});
+test("askStream pasa las reglas del kit: bloque provides de enhancements 38 y la respuesta como petición de stream", async () => {
+  const { parseProvides, streamRequestOf } = await import("../sdk/protocol.mjs");
+  const m = JSON.parse(readFileSync(new URL("../kino-plugin.json", import.meta.url), "utf8"));
+  const [door] = parseProvides(m.enhancements["38"].provides);
+  assert.equal(door.calls.askStream.isStream, true);
+  setup();
+  const r = await proto_ai_askStream({ prompt: "p" });
+  assert.equal(typeof streamRequestOf(r.request, r.pick), "object"); // a string is the error
+});

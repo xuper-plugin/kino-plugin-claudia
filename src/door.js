@@ -1,7 +1,7 @@
 // Door `ai` of Kino's plugin protocol: other plugins use ClaudIA as their AI. No vault here (only in the person's calls): the
 // cached secret is used. Kino hands the consumer only generic codes (provider_failed...); the messages below stay in the log.
 // Kino cuts every call between plugins at 10 s, so the searches here use the fast model and skip the plugin labels.
-import { chat, MODELS, MODEL_LABELS } from "./api.js";
+import { chat, chatRequest, STREAM_URL, MODELS, MODEL_LABELS } from "./api.js";
 import { getCachedSecret } from "./vault.js";
 import { planTool, toolCards, parseTool, TMDB_TOOLS, toolFromCall } from "./tools.js";
 import { kiloReady, kiloAsk } from "./kilo.js";
@@ -12,7 +12,7 @@ const fail = (code, msg) => Object.assign(new Error(msg), { code });
 const bad = (msg) => fail("bad_input", msg);
 const FAST = "GPT-4o mini";
 
-// What each model is good for (the door's `models` call). `stream`: live replies in ClaudIA's own chat.
+// What each model is good for (the door's `models` call). `stream`: live replies (ClaudIA's own chat and the door's askStream).
 const KILO = "Kilo";
 const ENGINES = ["auto", "begamob", "kilo"];
 const MODEL_INFO = {
@@ -76,6 +76,18 @@ export async function proto_ai_ask(arg) {
   const label = modelOf(arg.model);
   const opts = options(arg);
   return call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true }, engineOf(arg.engine, label));
+}
+
+/**
+ * `askStream` (`"out": "stream"`, Kino 0.9.99): the consumer's screen asks for it with `stream: { door }` and Kino runs this SSE
+ * request itself, painting the text live; the request (with ClaudIA's key) never reaches the consumer. Only the models whose
+ * chatStream works (GPT-4o, GPT-4o mini; GPT-4o mini when none is given).
+ */
+export async function proto_ai_askStream(arg) {
+  const label = arg.model == null ? FAST : modelOf(arg.model);
+  if (!MODEL_INFO[label] || !MODEL_INFO[label].stream) throw bad("askStream solo con GPT-4o o GPT-4o mini");
+  const { headers, body } = chatRequest(await secret(), arg.prompt, MODELS[label], history(arg.history), options(arg));
+  return { request: { url: STREAM_URL, method: "POST", headers, body }, format: "sse", pick: "data.content" };
 }
 
 const jsonText = (t) => { const s = String(t).trim().replace(/^```(?:json)?\s*|\s*```$/g, ""); JSON.parse(s); return s; };

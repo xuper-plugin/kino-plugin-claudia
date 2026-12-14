@@ -31,7 +31,7 @@ En tu `kino-plugin.json`:
 {
   "apiVersion": 20,
   "consumes": {
-    "claudia": { "repo": "xuper-plugin/kino-plugin-claudia", "door": "ai", "calls": ["models", "ask", "askJson", "discover", "recommend", "agent"] }
+    "claudia": { "repo": "xuper-plugin/kino-plugin-claudia", "door": "ai", "calls": ["models", "ask", "askJson", "askStream", "discover", "recommend", "agent"] }
   },
   "recommends": ["xuper-plugin/kino-plugin-claudia"]
 }
@@ -157,12 +157,25 @@ let r = await kino.plugins.call("claudia", "agent", { prompt: "Busca la películ
 for (const c of r.toolCalls) { /* ejecuta c.name con JSON.parse(c.arguments) y responde con { role: "tool", toolCallId: c.id, content } */ }
 ```
 
+#### `askStream`: la respuesta en vivo (Kino 0.9.99)
+
+La misma entrada que `ask` (sin `json` ni `engine`), pero tu pantalla ve el texto mientras llega. No se llama con `kino.plugins.call`: la respuesta de un toque o de un envío de tu pantalla lleva `stream` con `door`, y Kino hace la petición por ClaudIA y pinta el texto en el `Text` con esa `key`. Tu plugin nunca ve la petición ni la llave. Solo con `"GPT-4o"` o `"GPT-4o mini"` (el de por defecto); otro modelo da `bad_input`.
+
+Declara `"askStream"` en tus `calls`. Úsala solo si `ctx.caps` incluye `"doorStream"` (Kino 0.9.99 o más nuevo); si no, usa `ask`.
+
+```js
+// En screenEvent, al enviar la pregunta:
+if ((ctx.caps || []).includes("doorStream"))
+  return { state, stream: { key: "respuesta", door: { alias: "claudia", call: "askStream", arg: { prompt: value } }, done: "listo" } };
+// ...y en el evento "listo" llega { key, text, error?, status? }: guarda text; con error, usa ask como respaldo.
+```
+
 ### Límites y consejos
 
 - **Tiempo:** Kino corta cada llamada entre plugins a los 10 s. Para respuestas rápidas usa `GPT-4o mini` o `Gemini 2.0`, pide respuestas cortas (`maxTokens`) y evita `DeepSeek AI`, que es el más lento. `discover` y `recommend` ya usan el modelo rápido.
 - **Errores:** Kino solo le pasa al consumidor códigos genéricos (`provider_failed`, `timeout`, `rate_limited`, `provider_missing`, `bad_input`). Ten siempre un mensaje de respaldo.
 - **Primera vez:** ClaudIA necesita su llave del vault. Desde Kino 0.9.97 la valida sola al instalarse y la renueva automáticamente. En un Kino anterior, la persona tiene que abrir ClaudIA una vez antes de que la puerta responda.
-- **Streaming:** hoy la puerta responde con la llamada directa, con el texto completo de una vez. Kino 0.9.98 ya permite el texto en vivo entre plugins (`stream: { door }` en tu pantalla); ClaudIA lo ofrecerá con una llamada `askStream` cuando ese Kino esté publicado.
+- **Streaming:** desde Kino 0.9.99, `askStream` da la respuesta en vivo en tu pantalla. Las demás llamadas responden con el texto completo de una vez. En un Kino anterior `askStream` no existe y ClaudIA funciona igual con el resto de las llamadas.
 - **Privacidad:** lo que mandas en `prompt`, `system` e `history` va al servicio de IA que usa ClaudIA. No mandes datos personales de la persona sin que ella lo sepa.
 
 ## Desarrollo

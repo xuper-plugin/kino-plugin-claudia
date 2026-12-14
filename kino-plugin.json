@@ -1,7 +1,7 @@
 {
   "id": "claudia",
   "name": "ClaudIA",
-  "version": "0.12.1",
+  "version": "0.13.0",
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
@@ -9,7 +9,9 @@
   "descriptionEn": "ClaudIA: an AI chat assistant.",
   "author": "xuper-plugin",
   "discoverable": true,
-  "categories": ["utilities"],
+  "categories": [
+    "utilities"
+  ],
   "capabilities": [
     "screen",
     "vault",
@@ -38,7 +40,7 @@
   },
   "signature": {
     "authorKey": "6693946bd5c56196960959c4b9665fad5094374bcb85ddb282f8bf762c835263",
-    "value": "bf8eb681ef547005bd77ae4af33849ee6e45db8cc279e52bcb16abec57ff068447ecb71baac350441da6eab4981915e96cd18bfab0a65249c3f3376288a0bc0a"
+    "value": "a70b4930a042e8482e9d7232db2304452ac6c71116f51f048fb661642c4db167775fdd77211454d045774f137734a38c6ee14dcb12b8c9f5a4194a75a340b001"
   },
   "secrets": {
     "constKey": {
@@ -188,6 +190,160 @@
           "id": "string",
           "name": "string",
           "arguments": "string"
+        }
+      }
+    }
+  },
+  "enhancements": {
+    "38": {
+      "provides": {
+        "ai": {
+          "summary": "IA de ClaudIA para otros plugins: respuestas, JSON, títulos reales de TMDB y recomendaciones",
+          "calls": {
+            "models": {
+              "out": {
+                "models": "Model[]",
+                "default": "string"
+              }
+            },
+            "ask": {
+              "in": {
+                "prompt": "string",
+                "system": "string?",
+                "model": "string?",
+                "history": "History[]?",
+                "temperature": "number?",
+                "topP": "number?",
+                "maxTokens": "number?",
+                "language": "string?",
+                "plain": "boolean?",
+                "json": "boolean?",
+                "engine": "string?"
+              },
+              "out": {
+                "text": "string",
+                "model": "string"
+              }
+            },
+            "askJson": {
+              "in": {
+                "prompt": "string",
+                "system": "string?",
+                "model": "string?",
+                "history": "History[]?",
+                "temperature": "number?",
+                "topP": "number?",
+                "maxTokens": "number?",
+                "language": "string?",
+                "plain": "boolean?",
+                "schema": "string?",
+                "engine": "string?"
+              },
+              "out": {
+                "json": "string",
+                "model": "string"
+              }
+            },
+            "discover": {
+              "in": {
+                "query": "string",
+                "count": "number?",
+                "engine": "string?"
+              },
+              "out": {
+                "items": "Title[]",
+                "search": "string"
+              }
+            },
+            "recommend": {
+              "in": {
+                "watched": "Seen[]?",
+                "query": "string?",
+                "kind": "string?",
+                "count": "number?",
+                "engine": "string?"
+              },
+              "out": {
+                "items": "Title[]"
+              }
+            },
+            "agent": {
+              "in": {
+                "prompt": "string?",
+                "messages": "Msg[]?",
+                "system": "string?",
+                "tools": "Tool[]?",
+                "builtin": "string[]?",
+                "toolChoice": "string?"
+              },
+              "out": {
+                "text": "string",
+                "toolCalls": "ToolCall[]",
+                "model": "string",
+                "cards": "Title[]"
+              }
+            },
+            "askStream": {
+              "in": {
+                "prompt": "string",
+                "system": "string?",
+                "model": "string?",
+                "history": "History[]?",
+                "temperature": "number?",
+                "topP": "number?",
+                "maxTokens": "number?",
+                "language": "string?",
+                "plain": "boolean?"
+              },
+              "out": "stream"
+            }
+          },
+          "types": {
+            "History": {
+              "role": "string",
+              "text": "string"
+            },
+            "Model": {
+              "name": "string",
+              "id": "string",
+              "default": "boolean",
+              "stream": "boolean",
+              "speed": "string",
+              "note": "string",
+              "engine": "string"
+            },
+            "Seen": {
+              "title": "string",
+              "year": "number?",
+              "kind": "string?"
+            },
+            "Title": {
+              "tmdb": "number",
+              "kind": "string",
+              "title": "string",
+              "year": "number?",
+              "poster": "string?",
+              "rating": "number?",
+              "overview": "string?",
+              "reason": "string?"
+            },
+            "Msg": {
+              "role": "string",
+              "content": "string",
+              "toolCallId": "string?",
+              "toolCalls": "ToolCall[]?"
+            },
+            "Tool": {
+              "name": "string",
+              "description": "string?",
+              "parameters": "string"
+            },
+            "ToolCall": {
+              "id": "string",
+              "name": "string",
+              "arguments": "string"
+            }
+          }
         }
       }
     }

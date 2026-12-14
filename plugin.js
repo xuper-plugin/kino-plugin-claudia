@@ -1380,6 +1380,12 @@ async function proto_ai_ask(arg) {
   const opts = options(arg);
   return call(arg.prompt, label, history(arg.history), { ...opts, json: arg.json === true }, engineOf2(arg.engine, label));
 }
+async function proto_ai_askStream(arg) {
+  const label = arg.model == null ? FAST : modelOf(arg.model);
+  if (!MODEL_INFO[label] || !MODEL_INFO[label].stream) throw bad("askStream solo con GPT-4o o GPT-4o mini");
+  const { headers: headers2, body } = chatRequest(await secret(), arg.prompt, MODELS[label], history(arg.history), options(arg));
+  return { request: { url: STREAM_URL, method: "POST", headers: headers2, body }, format: "sse", pick: "data.content" };
+}
 var jsonText = (t) => {
   const s = String(t).trim().replace(/^```(?:json)?\s*|\s*```$/g, "");
   JSON.parse(s);
@@ -1680,6 +1686,7 @@ export {
   proto_ai_agent,
   proto_ai_ask,
   proto_ai_askJson,
+  proto_ai_askStream,
   proto_ai_discover,
   proto_ai_models,
   proto_ai_recommend,
