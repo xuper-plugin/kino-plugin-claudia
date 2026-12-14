@@ -9,6 +9,7 @@
   "descriptionEn": "ClaudIA: an AI chat assistant.",
   "author": "xuper-plugin",
   "discoverable": true,
+  "categories": ["utilities"],
   "capabilities": [
     "screen",
     "vault",
