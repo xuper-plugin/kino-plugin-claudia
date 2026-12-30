@@ -21,7 +21,7 @@ Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://
 
 ## ClaudIA como la IA de Kino
 
-Desde Kino 1.1.4, con ClaudIA instalada, Kinobot, «Para ti», las curiosidades y lo que otros plugins le piden a la IA de Kino los responde ClaudIA (capacidad `aiProvider`, export `aiAnswer` en `src/provider.js`). La persona lo aprueba al instalar o actualizar y lo puede apagar en Ajustes → ClaudIA → «IA de Kino». Responde en vivo con GPT-4o mini, o con GPT-4o si es el modelo elegido. Lo que pide herramientas, y cualquier fallo, lo resuelve la IA de Kino.
+Desde Kino 1.2.0, con ClaudIA instalada, Kinobot, «Para ti», las curiosidades y lo que otros plugins le piden a la IA de Kino los responde ClaudIA (capacidad `aiProvider`, export `aiAnswer` en `src/provider.js`). La persona lo aprueba al instalar o actualizar y lo puede apagar en Ajustes → ClaudIA → «IA de Kino». Responde en vivo con GPT-4o mini, o con GPT-4o si es el modelo elegido. Lo que pide herramientas, y cualquier fallo, lo resuelve la IA de Kino.
 
 ## Para otros plugins: la puerta `ai`
 
