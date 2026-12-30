@@ -19,6 +19,10 @@ Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://
 - **Permisos que pide:** su llave sellada en el vault de Kino (identidad), `storageLarge` para las conversaciones, la IA de Kino (`ai`, para Kilo) y `resolve` para reproducir enlaces. Se conecta solo a su servicio de IA; TMDB y Kilo los pone Kino.
 - **Necesita:** Kino 0.9.97 o más nuevo para el streaming y la llave automática; Kino 0.9.98 para Kilo con herramientas. En uno anterior funciona con la IA principal.
 
+## ClaudIA como la IA de Kino
+
+Desde Kino 1.1.4, con ClaudIA instalada, Kinobot, «Para ti», las curiosidades y lo que otros plugins le piden a la IA de Kino los responde ClaudIA (capacidad `aiProvider`, export `aiAnswer` en `src/provider.js`). La persona lo aprueba al instalar o actualizar y lo puede apagar en Ajustes → ClaudIA → «IA de Kino». Responde en vivo con GPT-4o mini, o con GPT-4o si es el modelo elegido. Lo que pide herramientas, y cualquier fallo, lo resuelve la IA de Kino.
+
 ## Para otros plugins: la puerta `ai`
 
 ClaudIA abre una puerta del protocolo entre plugins de Kino. Cualquier plugin puede pedirle una respuesta de IA sin manejar llaves ni servidores: Kino hace la llamada a través de ClaudIA y te devuelve el texto.

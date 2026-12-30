@@ -1494,6 +1494,21 @@ async function proto_ai_agent(arg) {
   return { text: "", toolCalls: [], model, cards };
 }
 
+// src/provider.js
+var LIVE = ["GPT-4o mini", "GPT-4o"];
+async function aiAnswer({ messages, tools, tried = [] }) {
+  if (tools && tools.length) return null;
+  const chosen = kino.storage.get("model");
+  const label = [...LIVE].sort((a, b) => (b === chosen) - (a === chosen))[tried.length];
+  if (!label) throw Object.assign(new Error("ClaudIA could not answer now"), { code: "unavailable" });
+  const system2 = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+  const chat2 = messages.filter((m) => m.role !== "system").map((m) => ({ role: m.role, text: m.content }));
+  const prompt = chat2.pop().text;
+  const { jwtSecret } = await getCachedSecret();
+  const { headers: headers2, body } = chatRequest(jwtSecret, prompt, MODELS[label], chat2, { ...system2 ? { system: system2 } : {}, maxTokens: 2e3 });
+  return { request: { url: STREAM_URL, method: "POST", headers: headers2, body }, format: "sse", pick: "data.content", model: label };
+}
+
 // src/plugin.js
 var savedModel = () => {
   const m = kino.storage.get("model");
@@ -1682,6 +1697,7 @@ async function home() {
   return [];
 }
 export {
+  aiAnswer,
   home,
   proto_ai_agent,
   proto_ai_ask,

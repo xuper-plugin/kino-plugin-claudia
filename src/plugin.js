@@ -95,6 +95,7 @@ export async function screenEvent({ name, value, arg, state = {}, ...ctx } = {})
   }
 }
 export { proto_ai_ask, proto_ai_askJson, proto_ai_models, proto_ai_discover, proto_ai_recommend, proto_ai_agent, proto_ai_askStream } from "./door.js";
+export { aiAnswer } from "./provider.js";
 
 // A link pasted in the chat (go.play url:<link>): its page goes to the installed resolver as `embed`.
 export async function resolve(ref) { return linkStream(ref); }
