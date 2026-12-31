@@ -2,7 +2,7 @@
 
 Asistente de chat con inteligencia artificial que vive dentro de [Kino](https://kinotvapp.github.io/kino-plugins/). Está pensada para cine, series y anime: recomienda, explica finales, busca en TMDB y muestra fichas con póster que se abren en la página del título de Kino, con todas las fuentes que tenga la persona.
 
-- **Instalar en Kino:** Plugins → **+** → escribe `xuper-plugin/kino-plugin-claudia` (sin `@rama`: la llave sellada del vault solo vale desde `main`).
+- **Instalar en Kino:** Plugins → Agregar plugins → **+** (en la TV, Ajustes → Plugins → +) → escribe `xuper-plugin/kino-plugin-claudia` (sin `@rama`: la llave sellada del vault solo vale desde `main`).
 - **Modelos:** Gemini 2.0, GPT-4o, GPT-4o mini y DeepSeek AI. Con GPT-4o y GPT-4o mini la respuesta llega en vivo (streaming) en un Kino que lo soporte.
 - **Dos motores:** las respuestas las escribe la IA principal de ClaudIA; Kilo (modelos gratis de Kino con herramientas reales) decide rápido qué buscar y responde si la principal falla. En Configuración → Motor auxiliar eliges Automático, Solo ClaudIA o Solo Kilo (aparece en un Kino con `kino.ai.tools`).
 - **Fichas reales:** mientras la respuesta se escribe, ClaudIA busca en paralelo en TMDB (con la llave de Kino) lo que corresponda: títulos concretos, recomendaciones por género o año, o tendencias de la semana.
