@@ -5,6 +5,7 @@
   "apiVersion": 37,
   "entry": "plugin.js",
   "icon": "icon.png",
+  "screenshots": ["previews/1.jpg", "previews/2.jpg"],
   "description": "ClaudIA: asistente de chat con inteligencia artificial.",
   "descriptionEn": "ClaudIA: an AI chat assistant.",
   "author": "xuper-plugin",
